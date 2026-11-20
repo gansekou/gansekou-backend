@@ -2,7 +2,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query 
 from sqlalchemy.orm import Session
-from sqlalchemy.orm import selectinload 
+from sqlalchemy.orm import selectinload
+from sqlalchemy import or_
 
 from app.database.session import get_db
 from app.schemas.content import ContentCreate, ContentResponse
@@ -576,21 +577,44 @@ def get_pending_review_contents(
 
 
 
+
 @router.get("/search/", response_model=list[ContentResponse])
 def search_contents(
-    query: str,
+    query: str = Query(..., min_length=1),
+    content_type: str | None = Query(default=None),
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    db_query = (
-        db.query(content.model)
-        .filter(
-            content.model.status == "APPROVED",
-            content.model.tags.ilike(f"%{query}%")
-        )
+    search_term = query.strip()
+
+    if not search_term:
+        return []
+
+    pattern = f"%{search_term}%"
+
+    db_query = db.query(content.model).filter(
+        content.model.status == "APPROVED",
+        or_(
+            content.model.tags.ilike(pattern),
+            content.model.content_details.ilike(pattern),
+            content.model.translations.any(
+                or_(
+                    ContentTranslation.title.ilike(pattern),
+                    ContentTranslation.short_description.ilike(pattern),
+                    ContentTranslation.description.ilike(pattern),
+                    ContentTranslation.keywords.ilike(pattern),
+                )
+            ),
+        ),
     )
+
+    if content_type:
+        db_query = db_query.filter(
+            content.model.content_type == normalize_content_type(content_type)
+        )
+
     return (
         restrict_public_content_query(
             db_query,
@@ -605,6 +629,7 @@ def search_contents(
         .limit(limit)
         .all()
     )
+
 
 
 @router.get("/by-type/{content_type}", response_model=list[ContentResponse])
