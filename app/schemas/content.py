@@ -100,8 +100,6 @@ class ContentResponse(ORMBaseSchema):
     total_views: int = 0
     total_downloads: int = 0
     total_likes: int = 0
-    total_shares: int = 0
-    average_rating: float | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -207,8 +205,7 @@ class ContentResponse(ORMBaseSchema):
                 "total_views": getattr(data, "total_views", 0) or 0,
                 "total_downloads": getattr(data, "total_downloads", 0) or 0,
                 "total_likes": getattr(data, "total_likes", 0) or 0,
-                "total_shares": getattr(data, "total_shares", 0) or 0,
-                "average_rating": getattr(data, "average_rating", None),
+                
             }
 
         return data
