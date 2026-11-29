@@ -45,6 +45,12 @@ class ContentCreate(BaseModel):
     status: str = "PENDING"
     is_premium: bool = False
 
+    price_xaf: int = Field(
+        default=0,
+        ge=0,
+        description="Prix du livre en FCFA. 0 signifie gratuit."
+    )
+
     is_available_offline: bool = False
     version: int = 1
 
