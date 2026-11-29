@@ -7,6 +7,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Text,
+    CheckConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
@@ -21,6 +22,12 @@ from app.models.content_specialty import ContentSpecialty
 
 class Content(Base):
     __tablename__ = "contents"
+    __table_args__ = (
+        CheckConstraint(
+            "price_xaf >= 0",
+            name="ck_contents_price_xaf_non_negative",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
