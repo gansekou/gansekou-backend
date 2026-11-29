@@ -62,6 +62,15 @@ class ContentCreate(BaseModel):
     ) -> str:
         return normalize_content_type(value)
 
+    @model_validator(mode="after")
+    def validate_book_price(self):
+        if self.content_type != "LIVRE" and self.price_xaf != 0:
+            raise ValueError(
+                "Le prix ne peut être défini que pour un contenu LIVRE."
+            )
+
+        return self
+
 
 class ContentResponse(ORMBaseSchema):
     id: UUID
@@ -97,6 +106,8 @@ class ContentResponse(ORMBaseSchema):
 
     status: str
     is_premium: bool
+
+    price_xaf: int = 0
 
     is_available_offline: bool
     version: int
@@ -199,6 +210,12 @@ class ContentResponse(ORMBaseSchema):
 
                 "status": data.status,
                 "is_premium": data.is_premium,
+
+                "price_xaf": getattr(
+                    data,
+                    "price_xaf",
+                    0,
+                ),
 
                 "is_available_offline": (
                     data.is_available_offline
