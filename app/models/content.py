@@ -124,6 +124,15 @@ class Content(Base):
         default=False
     )
 
+     # Prix de vente des livres en FCFA.
+    # Les autres types de contenus restent gratuits.
+    price_xaf: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+
     is_downloadable: Mapped[bool] = mapped_column(
         Boolean,
         default=True
