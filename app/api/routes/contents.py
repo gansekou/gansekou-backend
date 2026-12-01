@@ -67,9 +67,32 @@ def restrict_public_content_query(query, db: Session, current_user):
 
 
 def require_content_access(db: Session, current_user, db_content):
-    require_content_allowed_for_user(db, current_user, db_content)
+    require_content_allowed_for_user(
+        db,
+        current_user,
+        db_content,
+    )
+
+    # Un livre acheté bénéficie d'un droit permanent.
+    # Son accès ne dépend plus de l'abonnement Premium.
+    if (
+        normalize_content_type(db_content.content_type) == "LIVRE"
+        and (db_content.price_xaf or 0) > 0
+    ):
+        require_book_purchase_access(
+            db,
+            current_user,
+            db_content,
+        )
+        return
+
+    # Contenus Premium gratuits : abonnement actif requis
+    # pour les élèves.
     if db_content.is_premium and current_user.role == "ELEVE":
-        require_premium_access(db, current_user.id)
+        require_premium_access(
+            db,
+            current_user.id,
+        )
 
 
 def teaches_content_subject(db: Session, current_user, db_content) -> bool:
