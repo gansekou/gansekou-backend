@@ -136,7 +136,7 @@ def subscription_request_response(
         "Bonjour GANSEKOU,\n\n"
         "Je souhaite souscrire à un abonnement Premium :\n"
         f"Formule : {plan.name}\n"
-        f"Durée : {plan.duration_days} jours\n"
+        f"Durée : {payment_request.duration_days} jours\n"
         f"Prix : {payment_request.amount_xaf:,} FCFA\n"
         f"Référence : {payment_request.external_reference}\n"
         f"Nom : {user_label(user)}\n"
@@ -158,9 +158,9 @@ def subscription_request_response(
             "id": str(plan.id),
             "code": plan.code,
             "name": plan.name,
-            "duration_days": plan.duration_days,
+            "duration_days": payment_request.duration_days,
             "period": plan.period,
-            "price_xaf": plan.price_xaf,
+            "price_xaf": payment_request.amount_xaf,
         },
     }
 
@@ -323,6 +323,7 @@ def create_subscription_whatsapp_request(
         user_id=current_user.id,
         plan_id=plan.id,
         amount_xaf=plan.price_xaf,
+        duration_days=plan.duration_days,
         currency="XAF",
         payment_method="WHATSAPP",
         status="PENDING",
