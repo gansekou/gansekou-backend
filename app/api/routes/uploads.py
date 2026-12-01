@@ -41,6 +41,11 @@ from app.services.r2_storage import (
     r2_storage
 )
 
+from app.core.content_access import (
+    normalize_content_type,
+    require_content_allowed_for_user,
+    require_book_purchase_access,
+)
 
 router = APIRouter()
 
@@ -433,58 +438,48 @@ def delete_local_file(
 def require_upload_access(
     db: Session,
     current_user,
-    file_url: str
+    file_url: str,
 ):
-
-
-    normalized_url = (
-        file_url
-        .replace("\\", "/")
-    )
-
+    normalized_url = file_url.replace("\\", "/")
 
     db_content = (
-
         db.query(Content)
-
         .filter(
-
             (Content.file_url == normalized_url)
-
-            |
-
-            (Content.video_url == normalized_url)
-
-            |
-
-            (Content.audio_url == normalized_url)
-
-            |
-
-            (Content.thumbnail_url == normalized_url)
-
+            | (Content.video_url == normalized_url)
+            | (Content.audio_url == normalized_url)
+            | (Content.thumbnail_url == normalized_url)
         )
-
         .first()
-
     )
 
+    if db_content is None:
+        return
 
+    # Livre payant : droit d'achat permanent obligatoire.
     if (
-
-        db_content
-
-        and db_content.is_premium
-
-        and current_user.role == "ELEVE"
-
+        normalize_content_type(db_content.content_type) == "LIVRE"
+        and (db_content.price_xaf or 0) > 0
     ):
-
-        require_premium_access(
+        require_content_allowed_for_user(
             db,
-            current_user.id
+            current_user,
+            db_content,
         )
 
+        require_book_purchase_access(
+            db,
+            current_user,
+            db_content,
+        )
+        return
+
+    # Autres contenus Premium : conserver la règle existante.
+    if db_content.is_premium and current_user.role == "ELEVE":
+        require_premium_access(
+            db,
+            current_user.id,
+        )
 
 def get_r2_file_info(
     file_url: str
