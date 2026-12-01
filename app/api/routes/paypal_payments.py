@@ -10,7 +10,10 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.security import get_current_user
-from app.core.content_access import normalize_content_type
+from app.core.content_access import (
+    normalize_content_type,
+    require_content_allowed_for_user,
+)
 from app.database.session import get_db
 
 from app.models.user import User
@@ -220,6 +223,11 @@ async def create_paypal_book_order(
             status_code=400,
             detail="Ce contenu n'est pas un livre.",
         )
+    require_content_allowed_for_user(
+        db,
+        current_user,
+        book,
+    )
 
     if book.price_xaf <= 0:
         raise HTTPException(
