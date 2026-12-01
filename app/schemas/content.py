@@ -104,8 +104,13 @@ class ContentResponse(ORMBaseSchema):
     file_url: str | None = None
     thumbnail_url: str | None = None
 
+    
     status: str
     is_premium: bool
+    
+    # Indique si l'utilisateur courant peut lire le contenu.
+    # La fiche descriptive reste accessible même si ce champ vaut False.
+    has_access: bool = True
 
     price_xaf: int = 0
 
