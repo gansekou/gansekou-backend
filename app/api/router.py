@@ -19,6 +19,7 @@ from app.api.routes import chat
 from app.api.routes import public_seo
 
 from app.api.routes import whatsapp_payments
+from app.api.routes import admin_whatsapp_payments
 
 from app.api.routes import auth, users, schools, education, contents, questions, notifications, sync
 
@@ -111,6 +112,12 @@ api_router.include_router(
     admin_subscriptions.router,
     prefix="/payments",
     tags=["Admin Subscriptions"],
+)
+
+api_router.include_router(
+    admin_whatsapp_payments.router,
+    prefix="/payments/whatsapp/admin",
+    tags=["Admin WhatsApp Payments"],
 )
 
 api_router.include_router(
