@@ -472,12 +472,13 @@ def require_quiz_allowed_for_user(
     )
 
 
+
 def user_has_book_purchase_access(
     db: Session,
     current_user: User,
     db_content: Content,
 ) -> bool:
-    """Retourne si l'utilisateur possède le droit permanent sur ce livre."""
+    """Vérifie si l'utilisateur possède le droit permanent sur le livre."""
 
     if normalize_content_type(db_content.content_type) != "LIVRE":
         return True
@@ -488,16 +489,18 @@ def user_has_book_purchase_access(
     if is_admin_role(current_user):
         return True
 
-    return (
-        db.query(BookEntitlement.id)
+    entitlement = (
+        db.query(BookEntitlement)
         .filter(
             BookEntitlement.user_id == current_user.id,
             BookEntitlement.content_id == db_content.id,
             BookEntitlement.revoked_at.is_(None),
         )
         .first()
-        is not None
     )
+
+    return entitlement is not None
+
 
 
 def require_book_purchase_access(
