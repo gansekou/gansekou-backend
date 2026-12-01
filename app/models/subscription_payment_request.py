@@ -117,6 +117,23 @@ class SubscriptionPaymentRequest(Base):
         onupdate=func.now(),
     )
 
+    duration_days: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+    )
+    
+    reviewed_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    
+    reviewed_at: Mapped[DateTime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
     user = relationship("User", foreign_keys=[user_id])
     plan = relationship("SubscriptionPlan")
     confirmed_by = relationship("User", foreign_keys=[confirmed_by_id])
+    reviewed_by = relationship("User", foreign_keys=[reviewed_by_id])
