@@ -124,6 +124,17 @@ class BookPurchaseOrder(Base):
         nullable=True,
     )
 
+    reviewed_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    
+    reviewed_at: Mapped[DateTime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
     admin_note: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,
@@ -213,3 +224,5 @@ class BookEntitlement(Base):
     @property
     def is_active(self) -> bool:
         return self.revoked_at is None
+
+    reviewed_by = relationship("User", foreign_keys=[reviewed_by_id])
