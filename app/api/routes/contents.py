@@ -15,11 +15,15 @@ from app.crud.content import content, content_translation
 from app.core.security import get_current_user, require_roles
 
 from app.core.premium import require_premium_access, user_has_active_subscription
+
 from app.core.content_access import (
     normalize_content_type,
     require_content_allowed_for_user,
+    require_book_purchase_access,
+    user_has_book_purchase_access,
     restrict_content_query_by_user,
 )
+
 from app.models.content_translation import ContentTranslation
 from app.models.content_relation import ContentRelation
 from app.schemas.content_relation import (
@@ -1086,6 +1090,7 @@ def publish_content(
     return db_content
 
 
+
 @router.get("/{content_id}", response_model=ContentResponse)
 def get_content(
     content_id: UUID,
@@ -1109,8 +1114,6 @@ def get_content(
             detail="Ce contenu n'est pas encore disponible pour les élèves",
         )
 
-    # La fiche descriptive des livres est consultable avant achat.
-    # La lecture et le téléchargement restent protégés.
     is_book = (
         normalize_content_type(db_content.content_type) == "LIVRE"
     )
@@ -1118,8 +1121,7 @@ def get_content(
     has_access = True
 
     if is_book:
-
-        # Conserver les restrictions pédagogiques.
+        # Les règles de niveau et de matière restent obligatoires.
         require_content_allowed_for_user(
             db,
             current_user,
@@ -1127,25 +1129,25 @@ def get_content(
         )
 
         if (db_content.price_xaf or 0) > 0:
-
-            # Livre payant : achat individuel obligatoire.
+            # Livre payant : droit d'achat individuel.
             has_access = user_has_book_purchase_access(
                 db,
                 current_user,
                 db_content,
             )
 
-        elif db_content.is_premium and current_user.role == "ELEVE":
-
-            # Livre gratuit Premium.
+        elif (
+            db_content.is_premium
+            and current_user.role == "ELEVE"
+        ):
+            # Livre gratuit Premium : abonnement actif requis.
             has_access = user_has_active_subscription(
                 db,
                 current_user.id,
             )
 
     else:
-
-        # Les autres contenus conservent leur logique actuelle.
+        # Les autres contenus conservent leur protection actuelle.
         require_content_access(
             db,
             current_user,
@@ -1155,8 +1157,8 @@ def get_content(
     response = ContentResponse.model_validate(db_content)
 
     if not has_access:
-
-        # Ne pas transmettre le fichier ni le texte protégé.
+        # On transmet les informations commerciales,
+        # mais jamais le fichier ou le texte protégé.
         response = response.model_copy(
             update={
                 "has_access": False,
@@ -1164,9 +1166,7 @@ def get_content(
                 "content_details": None,
             }
         )
-
     else:
-
         response = response.model_copy(
             update={"has_access": True}
         )
