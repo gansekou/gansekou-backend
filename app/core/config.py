@@ -36,6 +36,22 @@ class Settings(BaseSettings):
 
     WHATSAPP_BUSINESS_NUMBER: str = "237640718108"
 
+    # PayPal Checkout
+    PAYPAL_CLIENT_ID: str = ""
+    PAYPAL_CLIENT_SECRET: str = ""
+    PAYPAL_BASE_URL: str = "https://api-m.sandbox.paypal.com"
+
+    PAYPAL_CURRENCY: str = "EUR"
+    PAYPAL_XAF_PER_EUR: str = "655.957"
+
+    PAYPAL_RETURN_URL: str = (
+        "https://api.gansekou.com/api/v1/payments/paypal/return"
+    )
+
+    PAYPAL_CANCEL_URL: str = (
+        "https://api.gansekou.com/api/v1/payments/paypal/cancel"
+    )
+
     @field_validator("DATABASE_URL", mode="before")
     @classmethod
     def normalize_database_url(cls, value: str) -> str:
