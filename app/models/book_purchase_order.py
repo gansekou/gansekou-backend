@@ -161,6 +161,7 @@ class BookPurchaseOrder(Base):
     user = relationship("User", foreign_keys=[user_id])
     content = relationship("Content")
     confirmed_by = relationship("User", foreign_keys=[confirmed_by_id])
+    reviewed_by = relationship("User", foreign_keys=[reviewed_by_id])
 
 
 class BookEntitlement(Base):
@@ -225,4 +226,3 @@ class BookEntitlement(Base):
     def is_active(self) -> bool:
         return self.revoked_at is None
 
-    reviewed_by = relationship("User", foreign_keys=[reviewed_by_id])
