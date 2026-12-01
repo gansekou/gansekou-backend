@@ -1085,6 +1085,7 @@ def publish_content(
 
     return db_content
 
+
 @router.get("/{content_id}", response_model=ContentResponse)
 def get_content(
     content_id: UUID,
@@ -1094,14 +1095,80 @@ def get_content(
     db_content = content.get(db, content_id)
 
     if not db_content:
-        raise HTTPException(status_code=404, detail="Contenu introuvable")
+        raise HTTPException(
+            status_code=404,
+            detail="Contenu introuvable",
+        )
 
-    if db_content.status != "APPROVED" and current_user.role == "ELEVE":
+    if (
+        db_content.status != "APPROVED"
+        and current_user.role == "ELEVE"
+    ):
         raise HTTPException(
             status_code=403,
             detail="Ce contenu n'est pas encore disponible pour les élèves",
         )
-    
-    require_content_access(db, current_user, db_content)
 
-    return db_content
+    # La fiche descriptive des livres est consultable avant achat.
+    # La lecture et le téléchargement restent protégés.
+    is_book = (
+        normalize_content_type(db_content.content_type) == "LIVRE"
+    )
+
+    has_access = True
+
+    if is_book:
+
+        # Conserver les restrictions pédagogiques.
+        require_content_allowed_for_user(
+            db,
+            current_user,
+            db_content,
+        )
+
+        if (db_content.price_xaf or 0) > 0:
+
+            # Livre payant : achat individuel obligatoire.
+            has_access = user_has_book_purchase_access(
+                db,
+                current_user,
+                db_content,
+            )
+
+        elif db_content.is_premium and current_user.role == "ELEVE":
+
+            # Livre gratuit Premium.
+            has_access = user_has_active_subscription(
+                db,
+                current_user.id,
+            )
+
+    else:
+
+        # Les autres contenus conservent leur logique actuelle.
+        require_content_access(
+            db,
+            current_user,
+            db_content,
+        )
+
+    response = ContentResponse.model_validate(db_content)
+
+    if not has_access:
+
+        # Ne pas transmettre le fichier ni le texte protégé.
+        response = response.model_copy(
+            update={
+                "has_access": False,
+                "file_url": None,
+                "content_details": None,
+            }
+        )
+
+    else:
+
+        response = response.model_copy(
+            update={"has_access": True}
+        )
+
+    return response
