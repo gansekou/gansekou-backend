@@ -30,6 +30,10 @@ class SubscriptionPaymentRequest(Base):
             "status IN ('PENDING', 'PAID', 'REJECTED', 'CANCELLED')",
             name="ck_subscription_payment_requests_status",
         ),
+        CheckConstraint(
+            "duration_days > 0",
+            name="ck_subscription_payment_requests_duration_positive",
+        ),
         UniqueConstraint(
             "external_reference",
             name="uq_subscription_payment_requests_external_reference",
