@@ -471,6 +471,35 @@ def require_quiz_allowed_for_user(
         detail="Acces refuse",
     )
 
+
+def user_has_book_purchase_access(
+    db: Session,
+    current_user: User,
+    db_content: Content,
+) -> bool:
+    """Retourne si l'utilisateur possède le droit permanent sur ce livre."""
+
+    if normalize_content_type(db_content.content_type) != "LIVRE":
+        return True
+
+    if (db_content.price_xaf or 0) <= 0:
+        return True
+
+    if is_admin_role(current_user):
+        return True
+
+    return (
+        db.query(BookEntitlement.id)
+        .filter(
+            BookEntitlement.user_id == current_user.id,
+            BookEntitlement.content_id == db_content.id,
+            BookEntitlement.revoked_at.is_(None),
+        )
+        .first()
+        is not None
+    )
+
+
 def require_book_purchase_access(
     db: Session,
     current_user: User,
@@ -483,26 +512,11 @@ def require_book_purchase_access(
     L'achat reste valable même après expiration du Premium.
     """
 
-    if normalize_content_type(db_content.content_type) != "LIVRE":
-        return
-
-    if (db_content.price_xaf or 0) <= 0:
-        return
-
-    if is_admin_role(current_user):
-        return
-
-    entitlement = (
-        db.query(BookEntitlement)
-        .filter(
-            BookEntitlement.user_id == current_user.id,
-            BookEntitlement.content_id == db_content.id,
-            BookEntitlement.revoked_at.is_(None),
-        )
-        .first()
-    )
-
-    if entitlement is None:
+    if not user_has_book_purchase_access(
+        db,
+        current_user,
+        db_content,
+    ):
         raise HTTPException(
             status_code=403,
             detail="Vous devez acheter ce livre pour y accéder.",
