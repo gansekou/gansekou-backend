@@ -18,6 +18,8 @@ from app.api.routes import statistics
 from app.api.routes import chat
 from app.api.routes import public_seo
 
+from app.api.routes import whatsapp_payments
+
 from app.api.routes import auth, users, schools, education, contents, questions, notifications, sync
 
 api_router = APIRouter()
@@ -97,6 +99,12 @@ api_router.include_router(
     payments.router,
     prefix="/payments",
     tags=["Payments"]
+)
+
+api_router.include_router(
+    whatsapp_payments.router,
+    prefix="/payments/whatsapp",
+    tags=["WhatsApp Payments"],
 )
 
 api_router.include_router(
