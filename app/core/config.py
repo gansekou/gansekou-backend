@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     MONETBIL_RETURN_URL: str = ""
     MONETBIL_NOTIFY_URL: str = ""
 
+    WHATSAPP_BUSINESS_NUMBER: str = "237640718108"
+
     @field_validator("DATABASE_URL", mode="before")
     @classmethod
     def normalize_database_url(cls, value: str) -> str:
