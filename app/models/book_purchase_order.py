@@ -113,6 +113,21 @@ class BookPurchaseOrder(Base):
         index=True,
     )
 
+    paypal_amount: Mapped[str | None] = mapped_column(
+        String(30),
+        nullable=True,
+    )
+
+    paypal_currency: Mapped[str | None] = mapped_column(
+        String(3),
+        nullable=True,
+    )
+
+    paypal_approval_url: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+
     mobile_money_phone: Mapped[str | None] = mapped_column(
         String(30),
         nullable=True,
