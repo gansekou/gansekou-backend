@@ -7,6 +7,8 @@ from app.models.quiz import Quiz, QuizLevel
 from app.models.teacher_subject import TeacherSubject
 from app.models.user import User
 
+from app.models.book_purchase_order import BookEntitlement
+
 
 ADMIN_ROLES = {
     "ADMIN",
@@ -468,3 +470,40 @@ def require_quiz_allowed_for_user(
         status_code=403,
         detail="Acces refuse",
     )
+
+def require_book_purchase_access(
+    db: Session,
+    current_user: User,
+    db_content: Content,
+):
+    """
+    Un livre payant est accessible uniquement si l'utilisateur
+    possède un droit d'achat actif.
+
+    L'achat reste valable même après expiration du Premium.
+    """
+
+    if normalize_content_type(db_content.content_type) != "LIVRE":
+        return
+
+    if (db_content.price_xaf or 0) <= 0:
+        return
+
+    if is_admin_role(current_user):
+        return
+
+    entitlement = (
+        db.query(BookEntitlement)
+        .filter(
+            BookEntitlement.user_id == current_user.id,
+            BookEntitlement.content_id == db_content.id,
+            BookEntitlement.revoked_at.is_(None),
+        )
+        .first()
+    )
+
+    if entitlement is None:
+        raise HTTPException(
+            status_code=403,
+            detail="Vous devez acheter ce livre pour y accéder.",
+        )
