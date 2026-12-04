@@ -1147,23 +1147,12 @@ def get_content(
             )
 
         else:
-            # Vérifier les droits pédagogiques : niveau, matière et rôle.
-            require_content_allowed_for_user(
+            # Les autres contenus conservent leur protection actuelle.
+            require_content_access(
                 db,
                 current_user,
                 db_content,
             )
-    
-            # Pour un élève sans abonnement, charger la fiche descriptive
-            # sans lui donner accès à la ressource pédagogique.
-            if (
-                db_content.is_premium
-                and current_user.role == "ELEVE"
-            ):
-                has_access = user_has_active_subscription(
-                    db,
-                    current_user.id,
-                )
 
     response = ContentResponse.model_validate(db_content)
 
