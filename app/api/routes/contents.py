@@ -99,6 +99,66 @@ def require_content_access(db: Session, current_user, db_content):
         )
 
 
+
+def serialize_contents_with_user_access(db, current_user, contents):
+    """
+    Sérialise les contenus en calculant les droits réels
+    de lecture de chaque livre pour l'utilisateur connecté.
+
+    Les fichiers et textes protégés ne sont jamais transmis
+    lorsque has_access=False.
+    """
+    responses = []
+
+    for db_content in contents:
+        has_access = True
+
+        is_book = (
+            normalize_content_type(db_content.content_type) == "LIVRE"
+        )
+
+        if is_book:
+            price = db_content.price_xaf or 0
+
+            if price > 0:
+                # Livre payant : droit permanent après achat.
+                has_access = user_has_book_purchase_access(
+                    db,
+                    current_user,
+                    db_content,
+                )
+
+            elif (
+                db_content.is_premium
+                and current_user.role == "ELEVE"
+            ):
+                # Livre gratuit Premium : abonnement actif requis.
+                has_access = user_has_active_subscription(
+                    db,
+                    current_user.id,
+                )
+
+        response = ContentResponse.model_validate(db_content)
+
+        if not has_access:
+            response = response.model_copy(
+                update={
+                    "has_access": False,
+                    "file_url": None,
+                    "content_details": None,
+                }
+            )
+        else:
+            response = response.model_copy(
+                update={"has_access": True}
+            )
+
+        responses.append(response)
+
+    return responses
+
+
+
 def teaches_content_subject(db: Session, current_user, db_content) -> bool:
     if current_user.role not in {"ENSEIGNANT", "ENSEIGNANT_EN_ATTENTE"}:
         return False
@@ -642,7 +702,7 @@ def search_contents(
             content.model.content_type == normalize_content_type(content_type)
         )
 
-    return (
+    items = (
         restrict_public_content_query(
             db_query,
             db,
@@ -656,7 +716,12 @@ def search_contents(
         .limit(limit)
         .all()
     )
-
+    
+    return serialize_contents_with_user_access(
+        db,
+        current_user,
+        items,
+    )
 
 
 @router.get("/by-type/{content_type}", response_model=list[ContentResponse])
@@ -681,7 +746,7 @@ def get_contents_by_type(
         db,
     )
 
-    return (
+    items = (
         query
         .order_by(
             content.model.created_at.desc(),
@@ -691,6 +756,13 @@ def get_contents_by_type(
         .limit(limit)
         .all()
     )
+
+    return serialize_contents_with_user_access(
+        db,
+        current_user,
+        items,
+    )
+
 
 
 @router.get("/premium/all", response_model=list[ContentResponse])
