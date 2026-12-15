@@ -51,3 +51,5 @@ from app.models.content_specialty import ContentSpecialty
 
 from app.models.book_purchase_order import BookPurchaseOrder, BookEntitlement
 from app.models.subscription_payment_request import SubscriptionPaymentRequest
+
+from app.models.content_view_event import ContentViewEvent
