@@ -38,7 +38,8 @@ from app.services.teacher_xp_service import (
     XP_CONTENT_VIEW,
     award_teacher_xp,
 )
-
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from app.models.content_view_event import ContentViewEvent
 router = APIRouter()
 
 ADMIN_ROLES = ["ADMIN", "PROMOTEUR", "ADMINISTRATEUR"]
@@ -868,9 +869,11 @@ def get_recent_contents(
     )
 
 
+
 @router.post("/{content_id}/view")
 def increment_content_view(
     content_id: UUID,
+    event_id: UUID | None = Query(default=None),
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
@@ -881,13 +884,76 @@ def increment_content_view(
 
     require_content_access(db, current_user, db_content)
 
-    db_content.total_views += 1
-    if db_content.author_id != current_user.id:
-        award_teacher_xp(db, db_content.author_id, XP_CONTENT_VIEW)
+    # Compatibilité avec les anciennes versions Web et Mobile.
+    # Les clients sans event_id conservent le comportement actuel.
+    if event_id is None:
+        db_content.total_views += 1
+
+        if db_content.author_id != current_user.id:
+            award_teacher_xp(
+                db,
+                db_content.author_id,
+                XP_CONTENT_VIEW,
+            )
+
+        db.commit()
+        return {"message": "Vue enregistrée", "duplicate": False}
+
+    # Vérifier qu'un identifiant déjà utilisé n'appartient
+    # pas à une autre consultation.
+    existing = db.query(ContentViewEvent).filter(
+        ContentViewEvent.id == event_id
+    ).first()
+
+    if existing:
+        if (
+            existing.user_id != current_user.id
+            or existing.content_id != content_id
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Identifiant de consultation déjà utilisé.",
+            )
+
+        return {
+            "message": "Consultation déjà synchronisée",
+            "duplicate": True,
+        }
+
+    # INSERT atomique : deux requêtes simultanées ne peuvent
+    # pas comptabiliser deux fois le même événement.
+    statement = (
+        pg_insert(ContentViewEvent)
+        .values(
+            id=event_id,
+            user_id=current_user.id,
+            content_id=content_id,
+        )
+        .on_conflict_do_nothing(
+            index_elements=["id"],
+        )
+        .returning(ContentViewEvent.id)
+    )
+
+    inserted = db.execute(statement).scalar_one_or_none()
+
+    if inserted is not None:
+        db_content.total_views += 1
+
+        if db_content.author_id != current_user.id:
+            award_teacher_xp(
+                db,
+                db_content.author_id,
+                XP_CONTENT_VIEW,
+            )
 
     db.commit()
 
-    return {"message": "Vue enregistrée"}
+    return {
+        "message": "Vue enregistrée",
+        "duplicate": inserted is None,
+    }
+
 
 
 @router.post("/{content_id}/download")
