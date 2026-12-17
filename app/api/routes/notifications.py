@@ -9,7 +9,106 @@ from app.crud.notification import notification
 from app.core.security import get_current_user, require_roles
 from app.core.websocket_manager import websocket_manager
 
+from datetime import datetime, timezone
+
+from app.models.device_session import DeviceSession
+from app.schemas.device_session import (
+    FCMTokenRegister,
+    FCMTokenUnregister,
+)
+
 router = APIRouter()
+
+
+@router.post("/devices/register")
+def register_fcm_device(
+    payload: FCMTokenRegister,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    session = (
+        db.query(DeviceSession)
+        .filter(
+            DeviceSession.user_id == current_user.id,
+            DeviceSession.device_id == payload.device_id,
+            DeviceSession.revoked.is_(False),
+        )
+        .first()
+    )
+
+    if not session:
+        raise HTTPException(
+            status_code=404,
+            detail="Session de cet appareil introuvable ou révoquée",
+        )
+
+    # Un token FCM ne doit pas rester associé à une ancienne session.
+    db.query(DeviceSession).filter(
+        DeviceSession.fcm_token == payload.fcm_token,
+        DeviceSession.id != session.id,
+    ).update(
+        {
+            DeviceSession.fcm_token: None,
+            DeviceSession.fcm_token_updated_at: None,
+        },
+        synchronize_session=False,
+    )
+
+    session.fcm_token = payload.fcm_token
+    session.fcm_token_updated_at = datetime.now(timezone.utc)
+
+    try:
+        db.commit()
+        db.refresh(session)
+    except Exception:
+        db.rollback()
+        raise
+
+    return {
+        "success": True,
+        "message": "Appareil enregistré pour les notifications",
+    }
+
+
+@router.post("/devices/unregister")
+def unregister_fcm_device(
+    payload: FCMTokenUnregister,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    query = db.query(DeviceSession).filter(
+        DeviceSession.user_id == current_user.id,
+        DeviceSession.device_id == payload.device_id,
+    )
+
+    # Empêche un ancien token de supprimer un token renouvelé.
+    if payload.fcm_token:
+        query = query.filter(
+            DeviceSession.fcm_token == payload.fcm_token
+        )
+
+    session = query.first()
+
+    if not session:
+        return {
+            "success": True,
+            "message": "Aucun token actif à supprimer",
+        }
+
+    session.fcm_token = None
+    session.fcm_token_updated_at = None
+
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    return {
+        "success": True,
+        "message": "Notifications désactivées pour cet appareil",
+    }
+
 
 ADMIN_ROLES = ["ADMIN", "PROMOTEUR", "ADMINISTRATEUR"]
 
