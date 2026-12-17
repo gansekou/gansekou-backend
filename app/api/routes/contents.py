@@ -3,7 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query 
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import selectinload
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 
 from app.database.session import get_db
 from app.schemas.content import ContentCreate, ContentResponse
@@ -826,6 +826,7 @@ def get_featured_contents(
     )
 
 
+
 @router.get("/popular/all", response_model=list[ContentResponse])
 def get_popular_contents(
     skip: int = Query(default=0, ge=0),
@@ -836,12 +837,7 @@ def get_popular_contents(
     query = db.query(content.model).filter(
         content.model.status == "APPROVED"
     )
-
-    query = restrict_public_content_query(
-        query,
-        db,
-        current_user,
-    )
+    query = restrict_public_content_query(query, db, current_user)
 
     popularity_score = (
         func.coalesce(content.model.total_views, 0)
@@ -861,6 +857,7 @@ def get_popular_contents(
         .limit(limit)
         .all()
     )
+
 
 
 @router.get("/recent/all", response_model=list[ContentResponse])
