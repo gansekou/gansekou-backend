@@ -681,7 +681,6 @@ def logout(
     payload: RefreshTokenRequest,
     db: Session = Depends(get_db),
 ):
-
     session = get_device_session_by_token(
         db,
         payload.refresh_token
@@ -689,6 +688,9 @@ def logout(
 
     if session:
         session.revoked = True
+        session.fcm_token = None
+        session.fcm_token_updated_at = None
+
         db.commit()
 
     return {
