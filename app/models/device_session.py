@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import String, DateTime, ForeignKey, Boolean
+from sqlalchemy import String, DateTime, ForeignKey, Boolean, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 from sqlalchemy.dialects.postgresql import UUID
@@ -38,6 +38,17 @@ class DeviceSession(Base):
         String(50),
         nullable=True
     )  # android / ios / web / desktop
+
+        # Firebase Cloud Messaging
+    fcm_token: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True
+    )
+
+    fcm_token_updated_at: Mapped[DateTime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True
+    )
 
 
     # Authentification session longue durée
