@@ -833,12 +833,27 @@ def get_popular_contents(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    query = db.query(content.model).filter(content.model.status == "APPROVED")
-    query = restrict_public_content_query(query, db, current_user)
+    query = db.query(content.model).filter(
+        content.model.status == "APPROVED"
+    )
+
+    query = restrict_public_content_query(
+        query,
+        db,
+        current_user,
+    )
+
+    popularity_score = (
+        func.coalesce(content.model.total_views, 0)
+        + func.coalesce(content.model.total_likes, 0)
+    )
+
     return (
         query
         .order_by(
+            popularity_score.desc(),
             content.model.total_views.desc(),
+            content.model.total_likes.desc(),
             content.model.created_at.desc(),
             content.model.id.desc(),
         )
