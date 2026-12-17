@@ -39,7 +39,7 @@ class DeviceSession(Base):
         nullable=True
     )  # android / ios / web / desktop
 
-        # Firebase Cloud Messaging
+    # Firebase Cloud Messaging
     fcm_token: Mapped[str | None] = mapped_column(
         Text,
         nullable=True
