@@ -16,6 +16,9 @@ from app.schemas.device_session import (
     FCMTokenRegister,
     FCMTokenUnregister,
 )
+from app.services.push_notification_service import (
+    send_push_notification_background,
+)
 
 router = APIRouter()
 
@@ -113,6 +116,7 @@ def unregister_fcm_device(
 ADMIN_ROLES = ["ADMIN", "PROMOTEUR", "ADMINISTRATEUR"]
 
 
+
 @router.post("/", response_model=NotificationResponse)
 def create_notification(
     payload: NotificationCreate,
@@ -120,7 +124,18 @@ def create_notification(
     db: Session = Depends(get_db),
     current_user=Depends(require_roles(ADMIN_ROLES)),
 ):
+    # 1. Création de la notification
     created = notification.create(db, payload)
+
+    # 2. Validation obligatoire avant les tâches en arrière-plan
+    try:
+        db.commit()
+        db.refresh(created)
+    except Exception:
+        db.rollback()
+        raise
+
+    # 3. Notification WebSocket
     background_tasks.add_task(
         websocket_manager.send_to_user,
         created.user_id,
@@ -131,7 +146,22 @@ def create_notification(
             "notification_id": str(created.id),
         },
     )
+
+    # 4. Notification push FCM
+    background_tasks.add_task(
+        send_push_notification_background,
+        user_id=str(created.user_id),
+        title=created.title,
+        message=created.message,
+        data={
+            **(created.data or {}),
+            "notification_id": str(created.id),
+            "type": created.type or "NOTIFICATION",
+        },
+    )
+
     return created
+
 
 
 @router.get("/", response_model=list[NotificationResponse])
