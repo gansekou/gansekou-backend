@@ -8,6 +8,8 @@ from sqlalchemy.orm import Session
 
 from app.models.device_session import DeviceSession
 from app.services.firebase_service import initialize_firebase
+from uuid import UUID
+from app.database.session import SessionLocal
 
 logger = logging.getLogger(__name__)
 
@@ -78,3 +80,44 @@ def send_push_notification(
         "sent": sent,
         "failed": failed,
     }
+
+
+
+def send_push_notification_background(
+    *,
+    user_id: str,
+    title: str,
+    message: str,
+    data: dict[str, Any] | None = None,
+) -> None:
+    """
+    Exécute l'envoi FCM avec sa propre session SQLAlchemy.
+    La session de la requête HTTP n'est jamais réutilisée.
+    """
+    db = SessionLocal()
+
+    try:
+        result = send_push_notification(
+            db,
+            user_id=UUID(user_id),
+            title=title,
+            message=message,
+            data=data,
+        )
+
+        logger.info(
+            "Résultat FCM pour utilisateur %s : %s",
+            user_id,
+            result,
+        )
+
+    except Exception:
+        db.rollback()
+        logger.exception(
+            "Erreur lors de l'envoi FCM à l'utilisateur %s",
+            user_id,
+        )
+
+    finally:
+        db.close()
+
