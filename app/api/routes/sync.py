@@ -35,7 +35,17 @@ def create_device_session(
             )
         return existing
 
-    return device_session.create(db, payload)
+    try:
+        new_session = device_session.create(db, payload)
+    
+        db.commit()
+        db.refresh(new_session)
+    
+        return new_session
+    
+    except Exception:
+        db.rollback()
+        raise
 
 
 @router.get("/devices/me", response_model=list[DeviceSessionResponse])
