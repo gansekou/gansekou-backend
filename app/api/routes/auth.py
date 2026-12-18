@@ -127,6 +127,8 @@ def firebase_login(payload: FirebaseLoginRequest, db: Session = Depends(get_db))
             device_name=payload.device_name,
             platform=payload.platform,
         )
+        db.commit()
+        db.refresh(existing_user)
         
         return {
             "access_type": "firebase",
@@ -168,6 +170,8 @@ def firebase_login(payload: FirebaseLoginRequest, db: Session = Depends(get_db))
             device_name=payload.device_name,
             platform=payload.platform,
         )
+        db.commit()
+        db.refresh(existing_email)
     
         return {
             "access_type": "firebase",
@@ -214,6 +218,8 @@ def firebase_login(payload: FirebaseLoginRequest, db: Session = Depends(get_db))
         device_name=payload.device_name,
         platform=payload.platform,
     )
+    db.commit()
+    db.refresh(new_user)
     
     
     return {
