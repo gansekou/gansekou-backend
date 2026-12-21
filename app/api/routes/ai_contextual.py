@@ -21,9 +21,11 @@ from app.services.contextual_ai_service import (
     get_content_context,
     ask_ai_about_content,
 )
-
+import logging
 
 router = APIRouter()
+
+logger = logging.getLogger(__name__)
 
 CAMEROON_TZ = ZoneInfo("Africa/Douala")
 
@@ -251,6 +253,14 @@ def ask_about_content(
 
     except Exception:
         db.rollback()
+    
+        logger.exception(
+            "Erreur inattendue sur Kouma IA contextuelle "
+            "(user_id=%s, content_id=%s)",
+            current_user.id,
+            payload.content_id,
+        )
+    
         raise HTTPException(
             status_code=500,
             detail="Une erreur est survenue pendant le traitement de votre question.",
