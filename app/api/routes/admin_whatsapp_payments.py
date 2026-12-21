@@ -628,8 +628,13 @@ def confirm_subscription_payment(
     if payload.note is not None:
         payment_request.admin_note = payload.note
 
+    
     try:
         db.flush()
+
+        # Calculer les dates AVANT de construire la notification.
+        starts_at = as_utc(activated_subscription.starts_at)
+        expires_at = as_utc(activated_subscription.expires_at)
 
         language = (
             "EN"
@@ -660,11 +665,10 @@ def confirm_subscription_payment(
             },
         )
 
-        starts_at = as_utc(activated_subscription.starts_at)
-        expires_at = as_utc(activated_subscription.expires_at)
-
+        # Valider ensemble le paiement, l'abonnement et la notification.
         db.commit()
 
+        # Envoyer les notifications uniquement après le commit.
         dispatch_user_notification(
             background_tasks,
             notification,
@@ -685,6 +689,7 @@ def confirm_subscription_payment(
     except Exception:
         db.rollback()
         raise
+
 
 
 # ============================================================
