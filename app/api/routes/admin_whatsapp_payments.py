@@ -696,6 +696,7 @@ def confirm_subscription_payment(
 def reject_subscription_payment(
     request_id: uuid.UUID,
     payload: PaymentReviewRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_admin: User = Depends(require_roles(ADMIN_ROLES)),
 ):
@@ -741,7 +742,29 @@ def reject_subscription_payment(
         or "Demande refusée par l'administration."
     )
 
+    notification = create_user_notification(
+        db,
+        user_id=payment_request.user_id,
+        title="Demande Premium refusée",
+        message=(
+            "Votre demande d'abonnement Premium a été refusée. "
+            "Consultez le motif ou contactez l'administration "
+            "pour obtenir plus d'informations."
+        ),
+        type_="SUBSCRIPTION_REJECTED",
+        data={
+            "request_id": str(payment_request.id),
+            "status": "REJECTED",
+            "reason": payment_request.admin_note,
+        },
+    )
+
     db.commit()
+
+    dispatch_user_notification(
+        background_tasks,
+        notification,
+    )
 
     return {
         "request_id": str(payment_request.id),
