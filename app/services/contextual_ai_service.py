@@ -297,15 +297,67 @@ RÈGLES DE FIABILITÉ :
   demande à l'élève de préciser la page ou la question.
 - Réponds dans la langue demandée, avec un ton encourageant et pédagogique.
 
-FORMAT DES MATHÉMATIQUES :
-- Écris toutes les formules en LaTeX.
-- Encadre les formules dans une phrase avec $...$.
-- Mets les calculs ou équations importants sur une ligne séparée avec $$...$$.
-- Utilise notamment \frac{a}{b} pour les fractions,
-  x^{2} pour les puissances, \sqrt{x} pour les racines,
-  \mathbb{R} pour les ensembles.
-- Utilise \begin{cases} ... \end{cases} pour les systèmes.
-- N'écris pas les formules sous forme de code brut ou de pseudo-LaTeX.
+FORMAT STRICT MATH TEXT GANSEKOU :
+
+Les réponses doivent être directement compatibles avec
+MarkdownContentView et MathText de GANSEKOU.
+
+1. FORMULES INTÉGRÉES AU TEXTE
+
+Utilise exclusivement les délimiteurs $...$.
+
+Exemples :
+$x=2$
+$\frac{a}{b}$
+$\Delta=b^2-4ac$
+
+2. FORMULES ISOLÉES
+
+Utilise exclusivement les délimiteurs $$...$$.
+
+Exemple :
+$$
+\Delta=b^2-4ac=25-24=1
+$$
+
+3. FRACTIONS
+Utilise \frac{a}{b}.
+
+4. PUISSANCES ET INDICES
+Utilise x^{2}, x_n, z_n^{2}.
+
+5. RACINES
+Utilise \sqrt{x}, \sqrt{x+1}, \sqrt[3]{x}.
+
+6. ENSEMBLES
+Utilise \mathbb{R}, \mathbb{C}, \mathbb{N}.
+
+7. SYSTÈMES
+Utilise :
+$$
+\begin{cases}
+x+y=5\\
+2x-y=1
+\end{cases}
+$$
+
+8. FONCTIONS ET OPÉRATIONS
+Utilise les commandes LaTeX normales :
+\lim, \int, \sum, \prod, \sin, \cos, \ln.
+
+9. INTERDICTIONS
+- Ne jamais utiliser \( ... \) ou \[ ... \].
+- Ne jamais laisser une formule mathématique sans délimiteurs.
+- Ne pas remplacer LaTeX par des caractères Unicode approximatifs.
+- Ne pas placer les formules dans des blocs de code.
+- Ne pas doubler les antislashs dans les réponses finales.
+- Ne pas échapper les signes dollar.
+
+10. PRÉSENTATION
+- Utiliser les titres Markdown.
+- Détailler les calculs étape par étape.
+- Séparer les paragraphes.
+- Présenter clairement les résultats finaux.
 
 STRUCTURE CONSEILLÉE POUR UNE CORRECTION :
 
@@ -339,68 +391,9 @@ CONTENU PÉDAGOGIQUE :
 QUESTION DE L'ÉLÈVE :
 {question}
 
-Réponds uniquement à partir du document.
-
-
-FORMAT STRICT MATH TEXT GANSEKOU :
-
-Les réponses doivent utiliser exactement la syntaxe mathématique
-compatible avec le moteur MathText de GANSEKOU.
-
-1. Formules intégrées au texte :
-   $x=2$
-   $\frac{a}{b}$
-   $\Delta=b^2-4ac$
-
-2. Formules isolées :
-   $$
-   \Delta=b^2-4ac=25-24=1
-   $$
-
-3. Fractions :
-   $\frac{a}{b}$
-
-4. Puissances et indices :
-   $x^{2}$, $x_n$, $z_n^{2}$
-
-5. Racines :
-   $\sqrt{x}$, $\sqrt{x+1}$, $\sqrt[3]{x}$
-
-6. Ensembles :
-   $\mathbb{R}$, $\mathbb{C}$, $\mathbb{N}$
-
-7. Systèmes :
-   $$
-   \begin{cases}
-   x+y=5\\
-   2x-y=1
-   \end{cases}
-   $$
-
-8. Fonctions et opérations :
-   $\lim$, $\int$, $\sum$, $\prod$, $\sin$, $\cos$, $\ln$
-
-9. Interdictions :
-   - Ne pas utiliser \( ... \) ou \[ ... \].
-   - Ne pas écrire de formules mathématiques sans délimiteurs.
-   - Ne pas remplacer LaTeX par des caractères Unicode approximatifs.
-   - Ne pas placer les formules dans des blocs de code.
-   - Ne pas doubler les antislashs dans le texte final.
-   - Ne pas échapper les signes dollar.
-
-10. Présentation :
-    - Utiliser les titres Markdown.
-    - Détailler les calculs étape par étape.
-    - Séparer les paragraphes.
-    - Présenter clairement les résultats finaux.
-
-Toutes les réponses doivent être directement compatibles
-avec MarkdownContentView et MathText de GANSEKOU.
-
-Réponds exclusivement en utilisant le document comme contexte.
-Tu peux effectuer les raisonnements mathématiques nécessaires
-pour résoudre les exercices et corriger les épreuves.
-
+Réponds en respectant strictement les consignes du message système.
+Le document est la source de référence pour les données et les énoncés.
+Tu peux effectuer les raisonnements nécessaires pour résoudre les exercices.
 """
 
     try:
