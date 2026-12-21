@@ -1,4 +1,4 @@
-
+from uuid import UUID
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -79,6 +79,14 @@ def get_accessible_content(
     current_user,
     content_id: str,
 ):
+    try:
+        parsed_id = UUID(content_id)
+    except (ValueError, TypeError):
+        raise HTTPException(
+            status_code=400,
+            detail="Identifiant de contenu invalide.",
+        )
+
     content = (
         db.query(Content)
         .options(
@@ -86,7 +94,7 @@ def get_accessible_content(
             selectinload(Content.levels),
             selectinload(Content.translations),
         )
-        .filter(Content.id == content_id)
+        .filter(Content.id == parsed_id)
         .first()
     )
 
@@ -96,20 +104,27 @@ def get_accessible_content(
             detail="Contenu introuvable.",
         )
 
+    if (
+        current_user.role == "ELEVE"
+        and content.status != "APPROVED"
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Ce contenu n'est pas encore disponible pour les élèves.",
+        )
+
     if (content.content_format or "").upper() not in {"TEXT", "PDF"}:
         raise HTTPException(
             status_code=400,
             detail="Kouma IA est uniquement disponible pour les contenus TEXT et PDF.",
         )
 
-    # Vérifier les permissions pédagogiques.
     require_content_allowed_for_user(
         db,
         current_user,
         content,
     )
 
-    # Respecter exactement les règles d'accès aux livres.
     is_paid_book = (
         normalize_content_type(content.content_type) == "LIVRE"
         and (content.price_xaf or 0) > 0
@@ -121,11 +136,7 @@ def get_accessible_content(
             current_user,
             content,
         )
-
-    elif (
-        content.is_premium
-        and current_user.role == "ELEVE"
-    ):
+    elif content.is_premium and current_user.role == "ELEVE":
         require_premium_access(
             db,
             current_user.id,
