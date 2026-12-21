@@ -410,7 +410,7 @@ Tu peux effectuer les raisonnements nécessaires pour résoudre les exercices.
                 },
             ],
             temperature=0.2,
-            max_tokens=2200,
+            max_tokens=10000,
         )
 
         answer = response.choices[0].message.content
