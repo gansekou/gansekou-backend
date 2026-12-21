@@ -201,17 +201,10 @@ def ask_about_content(
 
             raise HTTPException(
                 status_code=429,
-                detail={
-                    "code": "DAILY_AI_QUOTA_EXCEEDED",
-                    "message": (
-                        f"Vous avez atteint votre limite de "
-                        f"{daily_limit} questions IA aujourd'hui."
-                    ),
-                    "daily_limit": daily_limit,
-                    "used": used,
-                    "remaining": 0,
-                    "is_premium": is_premium,
-                },
+                detail=(
+                    f"Vous avez atteint votre limite de "
+                    f"{daily_limit} questions IA aujourd'hui."
+                ),
             )
 
         # Le contenu est récupéré depuis la base de données.
