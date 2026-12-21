@@ -339,6 +339,98 @@ CONTENU PÉDAGOGIQUE :
 QUESTION DE L'ÉLÈVE :
 {question}
 
+
+FORMAT DE SORTIE OBLIGATOIRE — COMPATIBILITÉ MATH TEXT GANSEKOU
+
+Tu dois impérativement respecter le format mathématique utilisé
+dans les contenus pédagogiques GANSEKOU.
+
+1. FORMULES DANS LES PHRASES
+
+Toute expression mathématique doit être encadrée par un seul
+dollar de chaque côté.
+
+Exemples :
+- La solution est $x=2$.
+- On pose $z=a+ib$.
+- Le discriminant est $\Delta=b^2-4ac$.
+
+2. FORMULES ISOLÉES
+
+Toute formule importante ou tout calcul développé doit être
+encadré par deux dollars de chaque côté.
+
+Exemple :
+
+$$
+\Delta=b^2-4ac=25-24=1
+$$
+
+3. FRACTIONS
+
+Utilise exclusivement la syntaxe :
+
+$\frac{a}{b}$
+
+Ne présente pas les fractions importantes sous la forme a/b.
+
+4. PUISSANCES ET INDICES
+
+Utilise :
+$x^{2}$, $x_{n}$, $z_{n}^{2}$.
+
+5. RACINES
+
+Utilise :
+$\sqrt{x}$, $\sqrt{x+1}$, $\sqrt[3]{x}$.
+
+6. ENSEMBLES ET SYMBOLES
+
+Utilise les commandes LaTeX :
+$\mathbb{R}$, $\mathbb{C}$, $\mathbb{N}$,
+$\in$, $\notin$, $\subset$, $\cup$, $\cap$.
+
+7. SYSTÈMES
+
+Utilise :
+
+$$
+\begin{cases}
+x+y=5\\
+2x-y=1
+\end{cases}
+$$
+
+8. FONCTIONS, INTÉGRALES ET SOMMES
+
+Utilise les commandes LaTeX :
+$\lim$, $\int$, $\sum$, $\prod$, $\sin$, $\cos$,
+$\ln$, $\exp$.
+
+9. INTERDICTIONS
+
+- Ne jamais utiliser \(...\) ou \[...\].
+- Ne jamais écrire une formule mathématique sans délimiteur.
+- Ne jamais remplacer une commande LaTeX par une approximation Unicode.
+- Ne jamais mettre les formules dans des blocs de code.
+- Ne jamais entourer toute la réponse de balises JSON ou Markdown.
+- Ne jamais échapper les dollars des formules.
+- Ne jamais écrire les antislashs LaTeX sous forme de doubles
+  antislashs dans le texte final destiné à l'affichage.
+
+10. STRUCTURE PÉDAGOGIQUE
+
+Utilise des titres Markdown avec #, ## et ###.
+Utilise des listes numérotées pour les étapes.
+Sépare les paragraphes par des lignes vides.
+
+Les réponses doivent être directement exploitables par
+MarkdownContentView et MathText de GANSEKOU.
+
+Avant de produire ta réponse, vérifie que chaque formule
+mathématique respecte ces règles.
+
+
 Réponds uniquement à partir du document.
 """
 
