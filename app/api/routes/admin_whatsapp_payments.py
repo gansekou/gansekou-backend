@@ -1,7 +1,13 @@
 import uuid
 from datetime import datetime, timezone, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Query,
+    BackgroundTasks,
+)
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.exc import IntegrityError
@@ -20,7 +26,10 @@ from app.models.subscription_payment_request import (
 )
 from app.models.user import User
 from app.models.user_subscription import UserSubscription
-
+from app.services.user_notification_service import (
+    create_user_notification,
+    dispatch_user_notification,
+)
 
 router = APIRouter()
 
@@ -176,6 +185,7 @@ def list_book_payment_requests(
 def confirm_book_payment(
     order_id: uuid.UUID,
     payload: PaymentReviewRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_admin: User = Depends(require_roles(ADMIN_ROLES)),
 ):
@@ -287,9 +297,25 @@ def confirm_book_payment(
 
         if payload.note is not None:
             order.admin_note = payload.note
-
+        notification = create_user_notification(
+            db,
+            user_id=order.user_id,
+            title="Achat confirmé",
+            message="Votre paiement a été confirmé. Vous avez maintenant accès à votre livre dans GANSEKOU.",
+            type_="BOOK_PURCHASE_CONFIRMED",
+            data={
+                "order_id": str(order.id),
+                "content_id": str(order.content_id),
+                "status": "PAID",
+            },
+        )
         # La commande et le droit sont validés ensemble.
         db.commit()
+
+        dispatch_user_notification(
+            background_tasks,
+            notification,
+        )
 
         return {
             "order_id": str(order.id),
@@ -321,6 +347,7 @@ def confirm_book_payment(
 def reject_book_payment(
     order_id: uuid.UUID,
     payload: PaymentReviewRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_admin: User = Depends(require_roles(ADMIN_ROLES)),
 ):
@@ -366,7 +393,30 @@ def reject_book_payment(
         or "Demande refusée par l'administration."
     )
 
+    notification = create_user_notification(
+        db,
+        user_id=order.user_id,
+        title="Paiement du livre refusé",
+        message=(
+            "Votre demande d'achat du livre a été refusée. "
+            "Consultez les détails de votre commande ou contactez "
+            "l'administration pour obtenir des précisions."
+        ),
+        type_="BOOK_PURCHASE_REJECTED",
+        data={
+            "order_id": str(order.id),
+            "content_id": str(order.content_id),
+            "status": "FAILED",
+            "reason": order.admin_note,
+        },
+    )
+
     db.commit()
+
+    dispatch_user_notification(
+        background_tasks,
+        notification,
+    )
 
     return {
         "order_id": str(order.id),
@@ -460,6 +510,7 @@ def list_subscription_payment_requests(
 def confirm_subscription_payment(
     request_id: uuid.UUID,
     payload: PaymentReviewRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_admin: User = Depends(require_roles(ADMIN_ROLES)),
 ):
@@ -580,10 +631,44 @@ def confirm_subscription_payment(
     try:
         db.flush()
 
+        language = (
+            "EN"
+            if getattr(target_user, "preferred_language", "FR") == "EN"
+            else "FR"
+        )
+
+        notification = create_user_notification(
+            db,
+            user_id=target_user.id,
+            title=(
+                "Premium subscription activated"
+                if language == "EN"
+                else "Abonnement Premium activé"
+            ),
+            message=(
+                "Your Premium subscription is now active. Enjoy all your benefits!"
+                if language == "EN"
+                else "Votre abonnement Premium est maintenant actif. Profitez de tous vos avantages !"
+            ),
+            type_="SUBSCRIPTION_ACTIVATED",
+            language=language,
+            data={
+                "subscription_id": str(activated_subscription.id),
+                "plan_id": str(plan.id),
+                "status": "ACTIVE",
+                "expires_at": expires_at.isoformat(),
+            },
+        )
+
         starts_at = as_utc(activated_subscription.starts_at)
         expires_at = as_utc(activated_subscription.expires_at)
 
         db.commit()
+
+        dispatch_user_notification(
+            background_tasks,
+            notification,
+        )
 
         return {
             "request_id": str(payment_request.id),
