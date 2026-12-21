@@ -23,7 +23,7 @@ from app.api.routes import admin_whatsapp_payments
 from app.api.routes import paypal_payments
 
 from app.api.routes import auth, users, schools, education, contents, questions, notifications, sync
-
+from app.api.routes import ai_contextual
 api_router = APIRouter()
 
 api_router.include_router(users.router, prefix="/users", tags=["Users"])
@@ -36,6 +36,11 @@ api_router.include_router(sync.router, prefix="/sync", tags=["Sync"])
 api_router.include_router(auth.router, prefix="/auth", tags=["Auth"])
 api_router.include_router(uploads.router, prefix="/uploads", tags=["Uploads"])
 api_router.include_router(ai.router, prefix="/ai", tags=["AI"])
+api_router.include_router(
+    ai_contextual.router,
+    prefix="/ai",
+    tags=["AI Contextuelle Mobile"],
+)
 api_router.include_router(
     teacher_subjects.router,
     prefix="/teacher-subjects",
