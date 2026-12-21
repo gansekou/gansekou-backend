@@ -46,7 +46,7 @@ def _get_r2_key(file_url: str) -> str:
         if path.startswith(bucket_prefix):
             path = path[len(bucket_prefix):]
 
-        if not path.startswith("uploads/"):
+        if not path.startswith(("contents/files/", "uploads/")):
             raise HTTPException(
                 status_code=422,
                 detail="Impossible d'identifier le fichier PDF dans R2.",
@@ -56,7 +56,13 @@ def _get_r2_key(file_url: str) -> str:
 
     value = value.replace("\\", "/").lstrip("/")
 
-    if not value.startswith("uploads/") or ".." in value.split("/"):
+    if not value.startswith(("contents/files/", "uploads/")):
+        raise HTTPException(
+            status_code=422,
+            detail="Clé de fichier PDF invalide.",
+        )
+    
+    if ".." in value.split("/"):
         raise HTTPException(
             status_code=422,
             detail="Clé de fichier PDF invalide.",
