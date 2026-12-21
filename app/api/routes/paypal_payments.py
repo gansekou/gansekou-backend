@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -27,7 +27,10 @@ from app.models.subscription_plan import SubscriptionPlan
 from app.models.user_subscription import UserSubscription
 
 from app.services.paypal_service import paypal_service
-
+from app.services.user_notification_service import (
+    create_user_notification,
+    dispatch_user_notification,
+)
 
 router = APIRouter()
 
@@ -337,6 +340,7 @@ async def create_paypal_book_order(
 @router.post("/books/{order_id}/capture")
 async def capture_paypal_book_order(
     order_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -417,7 +421,30 @@ async def capture_paypal_book_order(
 
         _create_entitlement(db, order)
 
+        notification = create_user_notification(
+            db,
+            user_id=order.user_id,
+            title="Achat PayPal confirmé",
+            message=(
+                "Votre paiement PayPal a été confirmé. "
+                "Votre livre est maintenant accessible dans GANSEKOU."
+            ),
+            type_="BOOK_PURCHASE_CONFIRMED",
+            data={
+                "order_id": str(order.id),
+                "content_id": str(order.content_id),
+                "provider": "PAYPAL",
+                "status": "PAID",
+                "permanent_access": True,
+            },
+        )
+
         db.commit()
+
+        dispatch_user_notification(
+            background_tasks,
+            notification,
+        )
 
         return {
             "status": "PAID",
@@ -586,6 +613,7 @@ async def create_paypal_subscription(
 @router.post("/subscriptions/{transaction_id}/capture")
 async def capture_paypal_subscription(
     transaction_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -663,7 +691,32 @@ async def capture_paypal_subscription(
         transaction.provider_reference = capture["id"]
 
         _activate_paypal_subscription(db, transaction)
+
+        notification = create_user_notification(
+            db,
+            user_id=transaction.user_id,
+            title="Abonnement Premium activé",
+            message=(
+                "Votre paiement PayPal a été confirmé. "
+                "Votre abonnement Premium GANSEKOU est maintenant actif. "
+                "Profitez de tous vos avantages !"
+            ),
+            type_="SUBSCRIPTION_ACTIVATED",
+            data={
+                "transaction_id": str(transaction.id),
+                "plan_id": str(transaction.plan_id),
+                "provider": "PAYPAL",
+                "status": "SUCCESS",
+                "duration_days": transaction.duration_days,
+            },
+        )
+
         db.commit()
+
+        dispatch_user_notification(
+            background_tasks,
+            notification,
+        )
 
         return {
             "status": "SUCCESS",
