@@ -8,12 +8,12 @@ from app.models.student_skill_progress import StudentSkillProgress
 from app.models.content import Content
 from app.models.content_level import ContentLevel
 from app.models.quiz import Quiz, QuizLevel
+from app.models.quiz_attempt import QuizAttempt
+from app.models.content_progress import ContentProgress
+from app.models.user import User
 
 
-def complete_old_active_plans(
-    db: Session,
-    student_id,
-):
+def complete_old_active_plans(db: Session, student_id):
     old_plans = (
         db.query(StudyPlan)
         .filter(
@@ -26,7 +26,9 @@ def complete_old_active_plans(
     for plan in old_plans:
         plan.status = "ARCHIVED"
 
-    db.commit()
+    # Ne pas faire de commit ici.
+    # La génération du nouveau plan doit rester dans
+    # la même transaction.
 
 
 def generate_study_plan(
@@ -298,6 +300,165 @@ def get_plan_items(
     )
 
 
+def refresh_plan_completion(db: Session, plan_id):
+    plan = (
+        db.query(StudyPlan)
+        .filter(StudyPlan.id == plan_id)
+        .first()
+    )
+
+    if not plan:
+        return
+
+    items = (
+        db.query(StudyPlanItem)
+        .filter(StudyPlanItem.study_plan_id == plan_id)
+        .all()
+    )
+
+    plan.total_items = len(items)
+    plan.completed_items = sum(
+        1 for item in items if item.is_completed
+    )
+
+    if items and plan.completed_items == plan.total_items:
+        plan.status = "COMPLETED"
+
+
+def sync_plan_items_for_content(
+    db: Session,
+    student_id,
+    content_id,
+):
+    """
+    Vérifie les tâches liées à un cours après
+    la validation effective de sa progression.
+    """
+
+    now = datetime.now(timezone.utc)
+
+    items = (
+        db.query(StudyPlanItem)
+        .join(
+            StudyPlan,
+            StudyPlan.id == StudyPlanItem.study_plan_id,
+        )
+        .filter(
+            StudyPlan.student_id == student_id,
+            StudyPlan.status == "ACTIVE",
+            StudyPlanItem.content_id == content_id,
+            StudyPlanItem.is_completed.is_(False),
+        )
+        .all()
+    )
+
+    touched_plans = set()
+
+    for item in items:
+        content_done = (
+            db.query(ContentProgress.id)
+            .filter(
+                ContentProgress.student_id == student_id,
+                ContentProgress.content_id == item.content_id,
+                ContentProgress.is_completed.is_(True),
+            )
+            .first()
+            is not None
+        )
+
+        quiz_done = True
+
+        if item.quiz_id:
+            quiz_done = (
+                db.query(QuizAttempt.id)
+                .filter(
+                    QuizAttempt.student_id == student_id,
+                    QuizAttempt.quiz_id == item.quiz_id,
+                    QuizAttempt.completed_at.isnot(None),
+                )
+                .first()
+                is not None
+            )
+
+        if content_done and quiz_done:
+            item.is_completed = True
+            item.completed_at = now
+            touched_plans.add(item.study_plan_id)
+
+    for plan_id in touched_plans:
+        refresh_plan_completion(db, plan_id)
+
+    if touched_plans:
+        db.commit()
+
+
+def sync_plan_items_for_quiz(
+    db: Session,
+    student_id,
+    quiz_id,
+):
+    """
+    Vérifie les tâches liées à un quiz après
+    sa soumission effective.
+    """
+
+    now = datetime.now(timezone.utc)
+
+    items = (
+        db.query(StudyPlanItem)
+        .join(
+            StudyPlan,
+            StudyPlan.id == StudyPlanItem.study_plan_id,
+        )
+        .filter(
+            StudyPlan.student_id == student_id,
+            StudyPlan.status == "ACTIVE",
+            StudyPlanItem.quiz_id == quiz_id,
+            StudyPlanItem.is_completed.is_(False),
+        )
+        .all()
+    )
+
+    touched_plans = set()
+
+    for item in items:
+        quiz_done = (
+            db.query(QuizAttempt.id)
+            .filter(
+                QuizAttempt.student_id == student_id,
+                QuizAttempt.quiz_id == item.quiz_id,
+                QuizAttempt.completed_at.isnot(None),
+            )
+            .first()
+            is not None
+        )
+
+        content_done = True
+
+        if item.content_id:
+            content_done = (
+                db.query(ContentProgress.id)
+                .filter(
+                    ContentProgress.student_id == student_id,
+                    ContentProgress.content_id == item.content_id,
+                    ContentProgress.is_completed.is_(True),
+                )
+                .first()
+                is not None
+            )
+
+        if quiz_done and content_done:
+            item.is_completed = True
+            item.completed_at = now
+            touched_plans.add(item.study_plan_id)
+
+    for plan_id in touched_plans:
+        refresh_plan_completion(db, plan_id)
+
+    if touched_plans:
+        db.commit()
+
+
 def get_student_plan_history(
     db: Session,
     student_id,
@@ -360,24 +521,16 @@ def get_today_items(
     )
 
 
-def complete_item(
-    db: Session,
-    item_id,
-    student_id,
-):
+def complete_item(db: Session, item_id, student_id):
     item = (
         db.query(StudyPlanItem)
         .join(
             StudyPlan,
-            StudyPlanItem.study_plan_id
-            == StudyPlan.id,
+            StudyPlanItem.study_plan_id == StudyPlan.id,
         )
         .filter(
-            StudyPlanItem.id
-            == item_id,
-
-            StudyPlan.student_id
-            == student_id,
+            StudyPlanItem.id == item_id,
+            StudyPlan.student_id == student_id,
         )
         .first()
     )
@@ -388,33 +541,50 @@ def complete_item(
     if item.is_completed:
         return item
 
-    item.is_completed = True
+    content_done = True
 
-    item.completed_at = (
-        datetime.now(timezone.utc)
-    )
-
-    plan = (
-        db.query(StudyPlan)
-        .filter(
-            StudyPlan.id
-            == item.study_plan_id
+    if item.content_id:
+        content_done = (
+            db.query(ContentProgress.id)
+            .filter(
+                ContentProgress.student_id == student_id,
+                ContentProgress.content_id == item.content_id,
+                ContentProgress.is_completed.is_(True),
+            )
+            .first()
+            is not None
         )
-        .first()
-    )
 
-    if plan:
+    quiz_done = True
 
-        plan.completed_items += 1
+    if item.quiz_id:
+        quiz_done = (
+            db.query(QuizAttempt.id)
+            .filter(
+                QuizAttempt.student_id == student_id,
+                QuizAttempt.quiz_id == item.quiz_id,
+                QuizAttempt.completed_at.isnot(None),
+            )
+            .first()
+            is not None
+        )
 
-        if (
-            plan.completed_items
-            >= plan.total_items
-        ):
-            plan.status = "COMPLETED"
+    if (
+        not (item.content_id or item.quiz_id)
+        or not content_done
+        or not quiz_done
+    ):
+        raise ValueError(
+            "Cette tâche sera validée automatiquement "
+            "après réalisation des activités associées."
+        )
+
+    item.is_completed = True
+    item.completed_at = datetime.now(timezone.utc)
+
+    refresh_plan_completion(db, item.study_plan_id)
 
     db.commit()
-
     db.refresh(item)
 
     return item
