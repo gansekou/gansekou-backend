@@ -341,11 +341,27 @@ def get_or_create_active_plan(
     max_items: int = 20,
 ):
     """
-    Retourne le plan actif de l'élève.
-    Si aucun plan actif n'existe, en génère un.
+    Récupère le plan actif ou génère un nouveau plan.
+
+    Le verrouillage de la ligne utilisateur évite
+    que plusieurs requêtes créent simultanément
+    plusieurs plans pour le même élève.
     """
 
-    plan = get_active_plan(db, student_id)
+    student = (
+        db.query(User)
+        .filter(User.id == student_id)
+        .with_for_update()
+        .first()
+    )
+
+    if not student:
+        raise ValueError("Élève introuvable.")
+
+    plan = get_active_plan(
+        db=db,
+        student_id=student_id,
+    )
 
     if plan:
         return plan
@@ -357,7 +373,6 @@ def get_or_create_active_plan(
         duration_days=duration_days,
         max_items=max_items,
     )
-
 
 def get_plan_items(
     db: Session,
