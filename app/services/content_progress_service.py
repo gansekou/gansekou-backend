@@ -11,6 +11,10 @@ from app.models.content_rating import ContentRating
 from app.core.premium import require_premium_access
 from app.services.gamification_service import award_points
 
+from app.services.study_planner_service import (
+    sync_plan_items_for_content,
+)
+
 XP_CONTENT_START = 5
 XP_CONTENT_COMPLETE = 20
 XP_CONTENT_DOWNLOAD = 3
@@ -107,23 +111,50 @@ def update_content_progress(
 
     require_content_access(db, student_id, content)
 
-    progress = get_or_create_progress(db, student_id, content_id)
+    progress = get_or_create_progress(
+        db,
+        student_id,
+        content_id,
+    )
 
-    progress.progress_percent = max(0, min(progress_percent, 100))
-    progress.time_spent_minutes += time_spent_minutes
+    progress.progress_percent = max(
+        0,
+        min(progress_percent, 100),
+    )
+
+    progress.time_spent_minutes += max(
+        0,
+        time_spent_minutes,
+    )
+
     progress.last_accessed_at = datetime.now(timezone.utc)
 
     was_completed = progress.is_completed
 
     if progress.progress_percent >= 100:
         progress.is_completed = True
-        progress.completed_at = datetime.now(timezone.utc)
+
+        if not progress.completed_at:
+            progress.completed_at = datetime.now(timezone.utc)
 
     db.commit()
     db.refresh(progress)
 
     if progress.is_completed and not was_completed:
-        award_points(db, student_id, XP_CONTENT_COMPLETE)
+        award_points(
+            db,
+            student_id,
+            XP_CONTENT_COMPLETE,
+        )
+
+    # Synchronisation du plan après enregistrement
+    # effectif de la progression.
+    if progress.is_completed:
+        sync_plan_items_for_content(
+            db=db,
+            student_id=student_id,
+            content_id=content_id,
+        )
 
     return progress
 
