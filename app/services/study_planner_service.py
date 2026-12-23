@@ -228,30 +228,80 @@ def generate_study_plan(
 
     if items_created == 0:
 
+        student = (
+            db.query(User)
+            .filter(User.id == student_id)
+            .first()
+        )
+    
+        diagnostic_quiz = None
+    
+        if student and student.level_id:
+            diagnostic_quiz = (
+                db.query(Quiz)
+                .join(
+                    QuizLevel,
+                    QuizLevel.quiz_id == Quiz.id,
+                )
+                .filter(
+                    QuizLevel.level_id == student.level_id,
+                    Quiz.status == "PUBLISHED",
+                    Quiz.is_premium.is_(False),
+                )
+                .order_by(Quiz.created_at.desc())
+                .first()
+            )
+    
         general_item = StudyPlanItem(
             study_plan_id=plan.id,
-
-            title="Faire un quiz de diagnostic",
-
-            description=(
-                "Aucune faiblesse détectée pour le moment. "
-                "Commencez par un quiz pour générer "
-                "un plan personnalisé."
+    
+            subject_id=(
+                diagnostic_quiz.subject_id
+                if diagnostic_quiz
+                else None
             ),
-
+    
+            level_id=(
+                student.level_id
+                if student
+                else None
+            ),
+    
+            quiz_id=(
+                diagnostic_quiz.id
+                if diagnostic_quiz
+                else None
+            ),
+    
+            title=(
+                "Faire un quiz de diagnostic"
+                if diagnostic_quiz
+                else "Quiz de diagnostic indisponible"
+            ),
+    
+            description=(
+                "Évaluez vos connaissances avec ce quiz "
+                "pour personnaliser votre prochain plan."
+                if diagnostic_quiz
+                else
+                "Aucun quiz publié et accessible n'est "
+                "disponible pour votre niveau. "
+                "Un quiz doit être publié pour permettre "
+                "votre évaluation."
+            ),
+    
             item_type="DIAGNOSTIC",
-
+    
             priority="NORMAL",
-
+    
             estimated_minutes=20,
-
+    
             order_index=0,
-
+    
             scheduled_for=now,
         )
-
+    
         db.add(general_item)
-
         items_created = 1
 
     # ============================================================
@@ -280,6 +330,32 @@ def get_active_plan(
             StudyPlan.created_at.desc()
         )
         .first()
+    )
+
+
+def get_or_create_active_plan(
+    db: Session,
+    student_id,
+    language: str = "FR",
+    duration_days: int = 7,
+    max_items: int = 20,
+):
+    """
+    Retourne le plan actif de l'élève.
+    Si aucun plan actif n'existe, en génère un.
+    """
+
+    plan = get_active_plan(db, student_id)
+
+    if plan:
+        return plan
+
+    return generate_study_plan(
+        db=db,
+        student_id=student_id,
+        language=language,
+        duration_days=duration_days,
+        max_items=max_items,
     )
 
 
