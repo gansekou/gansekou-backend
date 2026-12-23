@@ -17,6 +17,7 @@ from app.schemas.study_planner import (
 from app.services.study_planner_service import (
     generate_study_plan,
     get_active_plan,
+    get_or_create_active_plan,
     get_plan_items,
     get_student_plan_history,
     get_today_items,
@@ -52,35 +53,44 @@ def generate_my_study_plan(
     )
 
 
-@router.get("/me/current", response_model=StudyPlanResponse)
+@router.get(
+    "/me/current",
+    response_model=StudyPlanResponse,
+)
 def get_my_current_study_plan(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     require_student(current_user)
 
-    plan = get_active_plan(db, current_user.id)
-
-    if not plan:
-        raise HTTPException(
-            status_code=404,
-            detail="Aucun plan actif trouvé"
-        )
+    plan = get_or_create_active_plan(
+        db=db,
+        student_id=current_user.id,
+        language="FR",
+        duration_days=7,
+        max_items=20,
+    )
 
     return plan
 
 
-@router.get("/me/current/items", response_model=list[StudyPlanItemResponse])
+@router.get(
+    "/me/current/items",
+    response_model=list[StudyPlanItemResponse],
+)
 def get_my_current_study_plan_items(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     require_student(current_user)
 
-    plan = get_active_plan(db, current_user.id)
-
-    if not plan:
-        return []
+    plan = get_or_create_active_plan(
+        db=db,
+        student_id=current_user.id,
+        language="FR",
+        duration_days=7,
+        max_items=20,
+    )
 
     return get_plan_items(db, plan.id)
 
@@ -95,12 +105,23 @@ def get_my_study_plan_history(
     return get_student_plan_history(db, current_user.id)
 
 
-@router.get("/me/today", response_model=list[StudyPlanItemResponse])
+@router.get(
+    "/me/today",
+    response_model=list[StudyPlanItemResponse],
+)
 def get_my_today_study_items(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     require_student(current_user)
+
+    get_or_create_active_plan(
+        db=db,
+        student_id=current_user.id,
+        language="FR",
+        duration_days=7,
+        max_items=20,
+    )
 
     return get_today_items(db, current_user.id)
 
