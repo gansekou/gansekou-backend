@@ -43,6 +43,14 @@ from app.services.quiz_ai_generator import generate_ai_quiz
 from app.services.gamification_service import register_quiz_result
 from app.core.premium import require_premium_access, user_has_active_subscription
 
+from app.services.adaptive_learning_service import (
+    analyze_quiz_attempt,
+)
+
+from app.services.study_planner_service import (
+    sync_plan_items_for_quiz,
+)
+
 router = APIRouter()
 
 ADMIN_ROLES = ["ADMIN", "PROMOTEUR", "ADMINISTRATEUR"]
@@ -1281,9 +1289,26 @@ def submit_quiz(
         passed=attempt.is_passed,
         score=score,
     )
-
+    
+    # Enregistrer définitivement la tentative.
     db.commit()
     db.refresh(attempt)
+    
+    # Analyser les réponses et actualiser
+    # les compétences de l'élève.
+    analyze_quiz_attempt(
+        db=db,
+        attempt_id=attempt.id,
+    )
+    
+    # Vérifier automatiquement les tâches du plan
+    # associées à ce quiz.
+    sync_plan_items_for_quiz(
+        db=db,
+        student_id=current_user.id,
+        quiz_id=quiz.id,
+    )
+    
     return build_attempt_result(db, attempt)
 
 
