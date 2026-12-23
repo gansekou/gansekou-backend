@@ -103,16 +103,33 @@ def complete_learning_content(
     current_user: User = Depends(get_current_user),
 ):
     require_student(current_user)
-    db_content = db.query(Content).filter(Content.id == content_id).first()
+
+    db_content = (
+        db.query(Content)
+        .filter(Content.id == content_id)
+        .first()
+    )
+
     if not db_content:
         raise HTTPException(404, "Contenu introuvable")
-    require_content_allowed_for_user(db, current_user, db_content)
 
-    progress = complete_content(
-        db=db,
-        student_id=current_user.id,
-        content_id=content_id,
+    require_content_allowed_for_user(
+        db,
+        current_user,
+        db_content,
     )
+
+    try:
+        progress = complete_content(
+            db=db,
+            student_id=current_user.id,
+            content_id=content_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=str(exc),
+        )
 
     if not progress:
         raise HTTPException(404, "Contenu introuvable")
@@ -121,7 +138,13 @@ def complete_learning_content(
         Quiz.status == "PUBLISHED",
         Quiz.course_id == content_id,
     )
-    linked_query = restrict_quiz_query_by_user(linked_query, current_user, db)
+
+    linked_query = restrict_quiz_query_by_user(
+        linked_query,
+        current_user,
+        db,
+    )
+
     linked_quizzes = linked_query.limit(20).all()
 
     return {
