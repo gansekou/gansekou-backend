@@ -1,13 +1,13 @@
 import uuid
 from datetime import datetime
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class StudyPlanGenerateRequest(BaseModel):
     title: str | None = None
     language: str = "FR"
-    duration_days: int = 7
-    max_items: int = 20
+    duration_days: int = Field(default=7, ge=1, le=90)
+    max_items: int = Field(default=20, ge=1, le=50)
 
 
 class StudyPlanResponse(BaseModel):
