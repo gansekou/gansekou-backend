@@ -126,7 +126,10 @@ def get_my_today_study_items(
     return get_today_items(db, current_user.id)
 
 
-@router.put("/items/{item_id}/complete", response_model=StudyPlanItemResponse)
+@router.put(
+    "/items/{item_id}/complete",
+    response_model=StudyPlanItemResponse,
+)
 def complete_study_plan_item(
     item_id: uuid.UUID,
     db: Session = Depends(get_db),
@@ -134,16 +137,22 @@ def complete_study_plan_item(
 ):
     require_student(current_user)
 
-    item = complete_item(
-        db=db,
-        item_id=item_id,
-        student_id=current_user.id,
-    )
+    try:
+        item = complete_item(
+            db=db,
+            item_id=item_id,
+            student_id=current_user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=str(exc),
+        )
 
     if not item:
         raise HTTPException(
             status_code=404,
-            detail="Élément du plan introuvable"
+            detail="Élément du plan introuvable",
         )
 
     return item
