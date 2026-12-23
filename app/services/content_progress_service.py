@@ -117,19 +117,25 @@ def update_content_progress(
         content_id,
     )
 
-    progress.progress_percent = max(
+    was_completed = progress.is_completed
+
+    requested_progress = max(
         0,
-        min(progress_percent, 100),
+        min(int(progress_percent), 100),
+    )
+
+    # Une progression enregistrée ne doit jamais diminuer.
+    progress.progress_percent = max(
+        progress.progress_percent or 0,
+        requested_progress,
     )
 
     progress.time_spent_minutes += max(
         0,
-        time_spent_minutes,
+        int(time_spent_minutes),
     )
 
     progress.last_accessed_at = datetime.now(timezone.utc)
-
-    was_completed = progress.is_completed
 
     if progress.progress_percent >= 100:
         progress.is_completed = True
@@ -147,8 +153,6 @@ def update_content_progress(
             XP_CONTENT_COMPLETE,
         )
 
-    # Synchronisation du plan après enregistrement
-    # effectif de la progression.
     if progress.is_completed:
         sync_plan_items_for_content(
             db=db,
@@ -167,20 +171,34 @@ def complete_content(db: Session, student_id, content_id):
 
     require_content_access(db, student_id, content)
 
-    progress = get_or_create_progress(db, student_id, content_id)
+    progress = (
+        db.query(ContentProgress)
+        .filter(
+            ContentProgress.student_id == student_id,
+            ContentProgress.content_id == content_id,
+        )
+        .first()
+    )
 
-    was_completed = progress.is_completed
-    progress.progress_percent = 100
-    progress.is_started = True
-    progress.is_completed = True
-    progress.completed_at = datetime.now(timezone.utc)
-    progress.last_accessed_at = datetime.now(timezone.utc)
+    if not progress:
+        raise ValueError(
+            "La progression de lecture n'a pas encore été enregistrée."
+        )
 
-    db.commit()
+    if not progress.is_completed or progress.progress_percent < 100:
+        raise ValueError(
+            "Ce contenu doit être réellement étudié avant sa validation."
+        )
+
+    # Synchronisation de sécurité : la tâche du plan est
+    # actualisée à partir de la progression déjà enregistrée.
+    sync_plan_items_for_content(
+        db=db,
+        student_id=student_id,
+        content_id=content_id,
+    )
+
     db.refresh(progress)
-
-    if not was_completed:
-        award_points(db, student_id, XP_CONTENT_COMPLETE)
 
     return progress
 
