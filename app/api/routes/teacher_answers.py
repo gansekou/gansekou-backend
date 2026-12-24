@@ -27,9 +27,9 @@ class TeacherAnswerCreatePayload(BaseModel):
 
 class TeacherAnswerUpdatePayload(BaseModel):
     answer_text: str
-    attachment_url: str | None = None
     language: str = "FR"
-
+    attachment_url: str | None = None
+    remove_attachment: bool = False
 
 def serialize_user(user: User | None):
     if not user:
@@ -166,12 +166,6 @@ def update_teacher_answer(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if current_user.role != "ENSEIGNANT":
-        raise HTTPException(
-            status_code=403,
-            detail="Accès réservé aux enseignants validés"
-        )
-
     answer = (
         db.query(TeacherAnswer)
         .filter(TeacherAnswer.id == answer_id)
@@ -181,48 +175,37 @@ def update_teacher_answer(
     if not answer:
         raise HTTPException(
             status_code=404,
-            detail="Réponse introuvable"
+            detail="Réponse introuvable",
         )
 
-    # Un enseignant ne peut modifier que sa propre réponse.
-    if answer.teacher_id != current_user.id:
+    # Seul l'auteur de la réponse ou un administrateur peut la modifier.
+    if (
+        current_user.id != answer.teacher_id
+        and current_user.role not in ADMIN_ROLES
+    ):
         raise HTTPException(
             status_code=403,
-            detail="Vous ne pouvez modifier que vos propres réponses"
+            detail="Vous n'êtes pas autorisé à modifier cette réponse",
         )
 
-    question = (
-        db.query(StudentQuestion)
-        .filter(StudentQuestion.id == answer.question_id)
-        .first()
-    )
-
-    if not question:
-        raise HTTPException(
-            status_code=404,
-            detail="Question introuvable"
-        )
-
-    if question.assigned_teacher_id != current_user.id:
-        raise HTTPException(
-            status_code=403,
-            detail="Cette question ne vous est pas attribuée"
-        )
-
-    answer_text = payload.answer_text.strip()
-
-    if len(answer_text) < 3:
+    if answer.status != "PUBLISHED":
         raise HTTPException(
             status_code=400,
-            detail="La réponse doit contenir au moins 3 caractères"
+            detail="Cette réponse ne peut plus être modifiée",
         )
 
-    answer.answer_text = answer_text
+    if len(payload.answer_text.strip()) < 3:
+        raise HTTPException(
+            status_code=422,
+            detail="La réponse doit contenir au moins 3 caractères",
+        )
+
+    answer.answer_text = payload.answer_text.strip()
     answer.language = payload.language
 
-    # Si une nouvelle pièce jointe est envoyée, remplacer l'ancienne.
-    # Si le champ est absent, conserver la pièce jointe existante.
-    if "attachment_url" in payload.model_fields_set:
+    if payload.remove_attachment:
+        answer.attachment_url = None
+    elif payload.attachment_url is not None:
         answer.attachment_url = payload.attachment_url
 
     db.commit()
