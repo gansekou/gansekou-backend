@@ -25,6 +25,11 @@ class TeacherAnswerCreatePayload(BaseModel):
     attachment_url: str | None = None
     language: str = "FR"
 
+class TeacherAnswerUpdatePayload(BaseModel):
+    answer_text: str
+    attachment_url: str | None = None
+    language: str = "FR"
+
 
 def serialize_user(user: User | None):
     if not user:
@@ -152,4 +157,75 @@ def create_teacher_answer(
     db.commit()
     award_teacher_xp(db, current_user.id, XP_ANSWER_QUESTION)
     db.refresh(answer)
+    return serialize_answer(answer)
+    
+@router.put("/{answer_id}")
+def update_teacher_answer(
+    answer_id: uuid.UUID,
+    payload: TeacherAnswerUpdatePayload,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if current_user.role != "ENSEIGNANT":
+        raise HTTPException(
+            status_code=403,
+            detail="Accès réservé aux enseignants validés"
+        )
+
+    answer = (
+        db.query(TeacherAnswer)
+        .filter(TeacherAnswer.id == answer_id)
+        .first()
+    )
+
+    if not answer:
+        raise HTTPException(
+            status_code=404,
+            detail="Réponse introuvable"
+        )
+
+    # Un enseignant ne peut modifier que sa propre réponse.
+    if answer.teacher_id != current_user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="Vous ne pouvez modifier que vos propres réponses"
+        )
+
+    question = (
+        db.query(StudentQuestion)
+        .filter(StudentQuestion.id == answer.question_id)
+        .first()
+    )
+
+    if not question:
+        raise HTTPException(
+            status_code=404,
+            detail="Question introuvable"
+        )
+
+    if question.assigned_teacher_id != current_user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="Cette question ne vous est pas attribuée"
+        )
+
+    answer_text = payload.answer_text.strip()
+
+    if len(answer_text) < 3:
+        raise HTTPException(
+            status_code=400,
+            detail="La réponse doit contenir au moins 3 caractères"
+        )
+
+    answer.answer_text = answer_text
+    answer.language = payload.language
+
+    # Si une nouvelle pièce jointe est envoyée, remplacer l'ancienne.
+    # Si le champ est absent, conserver la pièce jointe existante.
+    if "attachment_url" in payload.model_fields_set:
+        answer.attachment_url = payload.attachment_url
+
+    db.commit()
+    db.refresh(answer)
+
     return serialize_answer(answer)
