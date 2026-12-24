@@ -11,6 +11,8 @@ from app.services.firebase_service import initialize_firebase
 from uuid import UUID
 from app.database.session import SessionLocal
 
+from firebase_admin._messaging_utils import UnregisteredError
+
 logger = logging.getLogger(__name__)
 
 
@@ -41,6 +43,7 @@ def send_push_notification(
 
     sent = 0
     failed = 0
+    invalid_tokens = 0
 
     # FCM exige des valeurs textuelles dans le champ data.
     fcm_data = {
@@ -68,12 +71,36 @@ def send_push_notification(
             messaging.send(notification)
             sent += 1
 
+        except UnregisteredError:
+            failed += 1
+            invalid_tokens += 1
+
+            # Le token n'est plus reconnu par Firebase.
+            # On le désactive sans révoquer la session utilisateur.
+            device_session.fcm_token = None
+            device_session.fcm_token_updated_at = None
+
+            logger.warning(
+                "Token FCM invalide désactivé pour la session %s",
+                device_session.id,
+            )
+
         except Exception:
             failed += 1
+
             logger.exception(
                 "Échec envoi FCM pour la session %s",
                 device_session.id,
             )
+
+    if invalid_tokens > 0:
+        db.commit()
+
+    return {
+        "total_devices": len(sessions),
+        "sent": sent,
+        "failed": failed,
+    }
 
     return {
         "total_devices": len(sessions),
