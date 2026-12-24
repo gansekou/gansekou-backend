@@ -264,6 +264,14 @@ def student_overview(
     questions = db.query(StudentQuestion).filter(StudentQuestion.student_id == current_user.id).count()
     completed = len([item for item in progress if item.is_completed])
     total_time = sum(item.time_spent_minutes or 0 for item in progress)
+    
+    # Progression moyenne réelle des contenus consultés.
+    # Même méthode que le Dashboard étudiant Web.
+    average_progress = (
+        sum(item.progress_percent or 0 for item in progress) / len(progress)
+        if progress
+        else 0
+    )
 
     return {
         "metrics": {
@@ -275,6 +283,7 @@ def student_overview(
             "contents_started": len(progress),
             "contents_completed": completed,
             "content_completion_rate": percent(completed, len(progress)),
+            "average_progress_percent": round(average_progress, 1),
             "quizzes_completed": profile.quizzes_completed,
             "quizzes_passed": profile.quizzes_passed,
             "questions_asked": questions,
