@@ -276,3 +276,22 @@ def send_live_badge_event(user_id, badge_name: str):
             },
         )
     )
+
+
+def get_current_streak_days(profile, now=None):
+    now = now or datetime.now(timezone.utc)
+
+    last_activity = profile.last_activity_at
+
+    if last_activity is None:
+        return 0
+
+    if last_activity.tzinfo is None:
+        last_activity = last_activity.replace(tzinfo=timezone.utc)
+
+    days_since_activity = (now.date() - last_activity.date()).days
+
+    if days_since_activity > 1 or days_since_activity < 0:
+        return 0
+
+    return profile.current_streak_days or 0
