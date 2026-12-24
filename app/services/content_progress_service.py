@@ -9,7 +9,11 @@ from app.models.content_favorite import ContentFavorite
 from app.models.content_rating import ContentRating
 
 from app.core.premium import require_premium_access
-from app.services.gamification_service import award_points
+from app.services.gamification_service import (
+    award_points,
+    get_or_create_profile,
+    register_learning_activity,
+)
 
 from app.services.study_planner_service import (
     sync_plan_items_for_content,
@@ -88,6 +92,9 @@ def start_content(db: Session, student_id, content_id):
 
     content.total_views += 1
 
+    profile = get_or_create_profile(db, student_id)
+    register_learning_activity(profile, now)
+
     db.commit()
     db.refresh(progress)
 
@@ -143,6 +150,8 @@ def update_content_progress(
         if not progress.completed_at:
             progress.completed_at = datetime.now(timezone.utc)
 
+    profile = get_or_create_profile(db, student_id)
+    register_learning_activity(profile)
     db.commit()
     db.refresh(progress)
 
