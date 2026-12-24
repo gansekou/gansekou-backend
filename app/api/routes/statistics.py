@@ -286,10 +286,19 @@ def student_overview(
             "scores": [{"label": item.started_at.date().isoformat(), "value": item.score} for item in attempts[:10]],
             "activity": series_for_last_days(db, QuizAttempt, QuizAttempt.started_at, 21, (QuizAttempt.student_id == current_user.id,)),
         },
+        
         "recent_quizzes": [
-            {"id": item.id, "quiz_id": item.quiz_id, "score": item.score, "is_passed": item.is_passed, "started_at": item.started_at}
+            {
+                "id": item.id,
+                "quiz_id": item.quiz_id,
+                "quiz_title": item.quiz.title if item.quiz else "Quiz sans titre",
+                "score": item.score,
+                "is_passed": item.is_passed,
+                "started_at": item.started_at,
+            }
             for item in attempts[:8]
         ],
+
     }
 
 
