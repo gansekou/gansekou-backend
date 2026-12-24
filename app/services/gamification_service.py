@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from sqlalchemy.orm import Session
 
@@ -113,12 +113,55 @@ def get_or_create_profile(db: Session, student_id):
     return profile
 
 
+
+def register_learning_activity(profile, activity_at=None):
+    """
+    Met à jour la série quotidienne de l'élève.
+    Une seule augmentation est possible par jour.
+    """
+    now = activity_at or datetime.now(timezone.utc)
+
+    last_activity = profile.last_activity_at
+
+    if last_activity is not None and last_activity.tzinfo is None:
+        last_activity = last_activity.replace(tzinfo=timezone.utc)
+
+    today = now.date()
+
+    if last_activity is None:
+        profile.current_streak_days = 1
+
+    else:
+        last_day = last_activity.date()
+
+        if last_day == today:
+            # Activité déjà enregistrée aujourd'hui.
+            pass
+
+        elif last_day == today - timedelta(days=1):
+            # Reprise le lendemain : série prolongée.
+            profile.current_streak_days += 1
+
+        else:
+            # Un ou plusieurs jours manqués.
+            profile.current_streak_days = 1
+
+    profile.best_streak_days = max(
+        profile.best_streak_days or 0,
+        profile.current_streak_days or 0,
+    )
+
+    profile.last_activity_at = now
+
+    return profile
+
+
 def award_points(db: Session, student_id, points: int):
     profile = get_or_create_profile(db, student_id)
 
     profile.points += points
     profile.level = calculate_level(profile.points)
-    profile.last_activity_at = datetime.now(timezone.utc)
+    register_learning_activity(profile)
 
     db.commit()
     db.refresh(profile)
@@ -141,7 +184,7 @@ def register_quiz_result(db: Session, student_id, passed: bool, score: int):
     if passed:
         profile.quizzes_passed += 1
 
-    profile.last_activity_at = datetime.now(timezone.utc)
+    register_learning_activity(profile)
 
     db.commit()
     db.refresh(profile)
