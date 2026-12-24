@@ -268,7 +268,10 @@ def get_assigned_teacher_questions(
         db.query(StudentQuestion)
         .filter(
             StudentQuestion.assigned_teacher_id == current_user.id,
-            StudentQuestion.status == "ASSIGNED_TO_TEACHER",
+            StudentQuestion.status.in_([
+                "ASSIGNED_TO_TEACHER",
+                "ANSWERED_BY_TEACHER",
+            ]),
         )
         .order_by(StudentQuestion.created_at.desc())
         .all()
