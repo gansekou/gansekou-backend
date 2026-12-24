@@ -246,6 +246,7 @@ def create_question(
             .filter(
                 User.id == payload.requested_teacher_id,
                 User.role == "ENSEIGNANT",
+                User.status == "ACTIVE",
                 TeacherSubject.subject_id == payload.subject_id,
             )
             .first()
