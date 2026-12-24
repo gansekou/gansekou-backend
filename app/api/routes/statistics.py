@@ -20,8 +20,11 @@ from app.models.subject import Subject
 from app.models.teacher_answer import TeacherAnswer
 from app.models.teacher_subject import TeacherSubject
 from app.models.user import User
-from app.services.gamification_service import get_or_create_profile, level_label
-
+from app.services.gamification_service import (
+    get_or_create_profile,
+    level_label,
+    get_current_streak_days,
+)
 
 router = APIRouter()
 
@@ -278,7 +281,7 @@ def student_overview(
             "xp": profile.points,
             "level": profile.level,
             "level_label": level_label(profile.points, current_user.role),
-            "streak": profile.current_streak_days,
+            "streak": get_current_streak_days(profile),
             "best_streak": profile.best_streak_days,
             "contents_started": len(progress),
             "contents_completed": completed,
