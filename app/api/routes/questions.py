@@ -30,6 +30,7 @@ from app.core.content_access import (
     require_content_allowed_for_user,
     require_book_purchase_access,
 )
+from app.core.content_access import normalize_content_type
 
 XP_ASK_QUESTION = 5
 
@@ -316,7 +317,7 @@ def create_question(
 
         # Respecter les droits d'accès aux livres payants.
         if (
-            db_content.content_type == "LIVRE"
+            normalize_content_type(db_content.content_type) == "LIVRE"
             and (db_content.price_xaf or 0) > 0
         ):
             require_book_purchase_access(
