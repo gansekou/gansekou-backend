@@ -24,6 +24,12 @@ from app.services.question_notifications import (
     notify_subject_teachers_question_available,
     notify_teacher_question_assigned,
 )
+from app.models.content import Content
+
+from app.core.content_access import (
+    require_content_allowed_for_user,
+    require_book_purchase_access,
+)
 
 XP_ASK_QUESTION = 5
 
@@ -132,6 +138,31 @@ def serialize_question_detail(db: Session, question, current_user: User):
     teacher_answers = teacher_answers_query.all()
     latest_teacher_answer = teacher_answers[0] if teacher_answers else None
     latest_ai_answer = ai_answers[0] if ai_answers else None
+    content = question.content
+
+    content_data = None
+
+    if content is not None:
+        content_data = {
+            "id": str(content.id),
+            "content_type": content.content_type,
+            "content_format": content.content_format,
+            "content_details": content.content_details,
+            "file_url": content.file_url,
+            "video_url": content.video_url,
+            "audio_url": content.audio_url,
+            "external_url": content.external_url,
+            "is_premium": content.is_premium,
+            "price_xaf": content.price_xaf,
+            "translations": [
+                {
+                    "language": translation.language,
+                    "title": translation.title,
+                    "description": translation.description,
+                }
+                for translation in content.translations
+            ],
+        }
 
     return {
         "id": question.id,
@@ -160,6 +191,8 @@ def serialize_question_detail(db: Session, question, current_user: User):
         "teacher_answer": serialize_teacher_answer(latest_teacher_answer) if latest_teacher_answer else None,
         "has_ai_answer": bool(ai_answers),
         "has_teacher_answer": bool(teacher_answers),
+        "content_id": question.content_id,
+        "content": content_data,
     }
 
 
@@ -238,6 +271,69 @@ def create_question(
             award_points(db, current_user.id, XP_ASK_QUESTION)
         return question
 
+    # Vérifier le contenu associé à la question.
+    # Le contenu doit être accessible à l'élève.
+    if payload.content_id is not None:
+
+        db_content = (
+            db.query(Content)
+            .filter(Content.id == payload.content_id)
+            .first()
+        )
+
+        if not db_content:
+            raise HTTPException(
+                status_code=404,
+                detail="Le contenu associé est introuvable.",
+            )
+
+        if (
+            current_user.role == "ELEVE"
+            and db_content.status != "APPROVED"
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Ce contenu n'est pas disponible.",
+            )
+
+        require_content_allowed_for_user(
+            db,
+            current_user,
+            db_content,
+        )
+
+        # Le sujet doit toujours correspondre au contenu.
+        if (
+            payload.subject_id is not None
+            and payload.subject_id != db_content.subject_id
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="La matière ne correspond pas au contenu.",
+            )
+
+        payload.subject_id = db_content.subject_id
+
+        # Respecter les droits d'accès aux livres payants.
+        if (
+            db_content.content_type == "LIVRE"
+            and (db_content.price_xaf or 0) > 0
+        ):
+            require_book_purchase_access(
+                db,
+                current_user,
+                db_content,
+            )
+
+        elif (
+            db_content.is_premium
+            and current_user.role == "ELEVE"
+        ):
+            require_premium_access(
+                db,
+                current_user.id,
+            )
+    
     requested_teacher = None
     if payload.requested_teacher_id:
         requested_teacher = (
