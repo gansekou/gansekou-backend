@@ -6,6 +6,7 @@ from sqlalchemy.sql import func
 from sqlalchemy.dialects.postgresql import UUID
 
 from app.database.base import Base
+from app.models.content import Content
 
 
 class StudentQuestion(Base):
@@ -29,6 +30,13 @@ class StudentQuestion(Base):
         ForeignKey("subjects.id"),
         nullable=True,
         index=True
+    )
+
+    content_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("contents.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
 
     level_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -115,3 +123,5 @@ class StudentQuestion(Base):
         "User",
         foreign_keys=[assigned_teacher_id]
     )
+
+    content = relationship("Content")
