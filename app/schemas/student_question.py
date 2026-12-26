@@ -1,3 +1,4 @@
+
 from uuid import UUID
 from datetime import datetime
 from pydantic import BaseModel
@@ -9,6 +10,10 @@ class StudentQuestionCreate(BaseModel):
     student_id: UUID | None = None
     subject_id: UUID | None = None
     level_id: UUID | None = None
+
+    # Contenu GANSEKOU à l'origine de la question.
+    # Facultatif pour conserver les anciennes questions.
+    content_id: UUID | None = None
 
     question_text: str | None = None
     question_image_url: str | None = None
@@ -28,6 +33,7 @@ class StudentQuestionResponse(ORMBaseSchema):
     student_id: UUID
     subject_id: UUID | None
     level_id: UUID | None
+    content_id: UUID | None = None
 
     question_text: str | None
     question_image_url: str | None
