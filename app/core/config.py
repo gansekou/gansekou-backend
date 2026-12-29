@@ -57,6 +57,8 @@ class Settings(BaseSettings):
     # ========================================================
 
     CHARIOW_API_BASE_URL: str = "https://api.chariow.com/v1"
+    # URL centrale de la boutique Chariow
+    BOUTIQUE_URL: str = "https://pqibdnil.mychariow.shop"
 
     CHARIOW_API_KEY: str = ""
 
