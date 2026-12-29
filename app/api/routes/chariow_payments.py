@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import re
 import uuid
-import logging
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -19,6 +19,7 @@ from fastapi import (
 )
 
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -49,7 +50,6 @@ from app.services.user_notification_service import (
 
 
 router = APIRouter()
-
 logger = logging.getLogger(__name__)
 
 
@@ -278,14 +278,6 @@ async def _new_checkout(
             502,
             "Impossible de créer le paiement Chariow. Réessayez.",
         ) from exc
-        if failed_order:
-            failed_order.status = "FAILED"
-            db.commit()
-
-        raise HTTPException(
-            502,
-            "Impossible de créer le paiement Chariow. Réessayez.",
-        ) from exc
 
 
 # ============================================================
@@ -381,11 +373,17 @@ async def create_book_checkout(
 # ============================================================
 
 @router.post("/subscriptions", status_code=201)
-async def create_subscription_checkout(
+def create_subscription_checkout(
     payload: SubscriptionCheckoutRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    """Create a local payment intent for the Chariow Snap widget.
+
+    Snap performs the actual checkout in the browser. The local PENDING order
+    is created first so the Pulse webhook can safely match the paid sale to
+    the authenticated GANSEKOU account by its exact email, product and amount.
+    """
 
     plan = (
         db.query(SubscriptionPlan)
@@ -409,6 +407,18 @@ async def create_subscription_checkout(
             "Paramètres tarifaires invalides.",
         )
 
+    if not plan.chariow_product_id:
+        raise HTTPException(
+            503,
+            "Identifiant du produit Chariow non configuré.",
+        )
+
+    if not (current_user.email or "").strip():
+        raise HTTPException(
+            400,
+            "Ajoutez une adresse e-mail à votre profil GANSEKOU avant le paiement.",
+        )
+
     pending = (
         db.query(ChariowPaymentOrder)
         .filter(
@@ -416,32 +426,48 @@ async def create_subscription_checkout(
             ChariowPaymentOrder.plan_id == plan.id,
             ChariowPaymentOrder.order_type == "SUBSCRIPTION",
             ChariowPaymentOrder.status == "PENDING",
-            ChariowPaymentOrder.checkout_url.isnot(None),
+            ChariowPaymentOrder.chariow_product_id == plan.chariow_product_id,
+            ChariowPaymentOrder.amount_xaf == plan.price_xaf,
         )
-        .order_by(
-            ChariowPaymentOrder.created_at.desc()
-        )
+        .order_by(ChariowPaymentOrder.created_at.desc())
+        .with_for_update()
         .first()
     )
 
-    if pending:
-        return _order_response(
-            pending,
-            plan.duration_days,
+    if not pending:
+        pending = ChariowPaymentOrder(
+            user_id=current_user.id,
+            plan_id=plan.id,
+            order_type="SUBSCRIPTION",
+            chariow_product_id=plan.chariow_product_id,
+            external_reference=(
+                f"GAN-SNAP-SUB-{uuid.uuid4().hex[:24].upper()}"
+            ),
+            amount_xaf=plan.price_xaf,
+            currency="XAF",
+            status="PENDING",
         )
+        db.add(pending)
+        db.commit()
+        db.refresh(pending)
+    else:
+        db.commit()
 
-    result = await _new_checkout(
-        db,
-        current_user,
-        order_type="SUBSCRIPTION",
-        product_id=plan.chariow_product_id,
-        amount_xaf=plan.price_xaf,
-        plan_id=plan.id,
-    )
-
-    result["duration_days"] = plan.duration_days
-
-    return result
+    return {
+        "provider": "CHARIOW",
+        "checkout_mode": "SNAP",
+        "order_id": str(pending.id),
+        "external_reference": pending.external_reference,
+        "checkout_url": (
+            f"https://boutique.gansekou.com/{plan.chariow_product_id}"
+        ),
+        "snap_product_id": plan.chariow_product_id,
+        "status": pending.status,
+        "amount_xaf": pending.amount_xaf,
+        "currency": pending.currency,
+        "order_type": pending.order_type,
+        "duration_days": plan.duration_days,
+    }
 
 
 # ============================================================
@@ -576,7 +602,6 @@ def _grant_book_access(
 # ACTIVATE PREMIUM
 # ============================================================
 
-
 def _activate_subscription(
     db: Session,
     order: ChariowPaymentOrder,
@@ -595,61 +620,33 @@ def _activate_subscription(
             "Formule Premium associée à la commande introuvable."
         )
 
-    now = datetime.now(timezone.utc)
-
-    active_subscriptions = (
+    active = (
         db.query(UserSubscription)
         .filter(
             UserSubscription.user_id == order.user_id,
             UserSubscription.status == "ACTIVE",
         )
-        .order_by(UserSubscription.expires_at.desc())
         .with_for_update()
         .all()
     )
 
-    current_active = next(
-        (
-            subscription
-            for subscription in active_subscriptions
-            if subscription.expires_at > now
-        ),
-        None,
+    now = datetime.now(timezone.utc)
+
+    for subscription in active:
+        subscription.status = "EXPIRED"
+
+    db.add(
+        UserSubscription(
+            user_id=order.user_id,
+            plan_id=plan.id,
+            status="ACTIVE",
+            starts_at=now,
+            expires_at=now + timedelta(
+                days=plan.duration_days
+            ),
+            auto_renew=False,
+        )
     )
-
-    # Conserver un seul abonnement ACTIVE.
-    for subscription in active_subscriptions:
-        if subscription is not current_active:
-            subscription.status = "EXPIRED"
-
-    if current_active is not None:
-
-        # Prolonger à partir de l'échéance actuelle.
-        current_active.expires_at = (
-            current_active.expires_at
-            + timedelta(days=plan.duration_days)
-        )
-
-        current_active.plan_id = plan.id
-        current_active.status = "ACTIVE"
-        current_active.auto_renew = False
-
-    else:
-
-        # Aucun abonnement valide : démarrer maintenant.
-        db.add(
-            UserSubscription(
-                user_id=order.user_id,
-                plan_id=plan.id,
-                status="ACTIVE",
-                starts_at=now,
-                expires_at=now + timedelta(
-                    days=plan.duration_days
-                ),
-                auto_renew=False,
-            )
-        )
-
 
 
 # ============================================================
@@ -708,53 +705,140 @@ async def chariow_webhook(
 
     sale = payload.get("sale") or {}
 
+    # Une même vente peut déclencher plusieurs livraisons Pulse (ou un replay).
+    # L'identifiant de vente évite de réutiliser une autre intention PENDING.
+    sale_id_for_dedupe = sale.get("id")
+    if sale_id_for_dedupe:
+        already_recorded_sale = (
+            db.query(ChariowPaymentOrder)
+            .filter(
+                ChariowPaymentOrder.chariow_sale_id == str(sale_id_for_dedupe)
+            )
+            .first()
+        )
+        if already_recorded_sale and already_recorded_sale.status == "PAID":
+            return {
+                "received": True,
+                "already_processed": True,
+            }
+
     metadata = sale.get("custom_metadata") or {}
 
-    raw_order_id = metadata.get(
-        "gansekou_order_id"
-    )
+    raw_order_id = metadata.get("gansekou_order_id")
+    is_snap_order = False
 
-    if not raw_order_id:
-        return {
-            "received": True,
-            "ignored": True,
-        }
+    if raw_order_id:
+        # Ancien parcours API Checkout : la commande est identifiée par ses
+        # métadonnées GANSEKOU transmises à Chariow.
+        try:
+            order_id = uuid.UUID(str(raw_order_id))
+        except ValueError as exc:
+            raise HTTPException(
+                400,
+                "Référence de commande GANSEKOU invalide.",
+            ) from exc
 
-    try:
-        order_id = uuid.UUID(
-            str(raw_order_id)
+        order = (
+            db.query(ChariowPaymentOrder)
+            .filter(ChariowPaymentOrder.id == order_id)
+            .with_for_update()
+            .first()
         )
 
-    except ValueError as exc:
-        raise HTTPException(
-            400,
-            "Référence de commande GANSEKOU invalide.",
-        ) from exc
+        if not order:
+            raise HTTPException(
+                404,
+                "Commande GANSEKOU introuvable.",
+            )
 
-    order = (
-        db.query(ChariowPaymentOrder)
-        .filter(
-            ChariowPaymentOrder.id == order_id
-        )
-        .with_for_update()
-        .first()
-    )
+        if (
+            metadata.get("gansekou_user_id") != str(order.user_id)
+            or metadata.get("gansekou_type") != order.order_type
+            or metadata.get("gansekou_reference") != order.external_reference
+        ):
+            raise HTTPException(
+                409,
+                "Métadonnées de commande incohérentes.",
+            )
+    else:
+        # Snap ne transmet pas l'identifiant de commande GANSEKOU. On ne
+        # rapproche donc une vente que si elle correspond à une intention
+        # PENDING créée par un utilisateur connecté, avec son e-mail exact,
+        # le produit Premium et le montant configuré dans notre Backend.
+        if event != "successful.sale":
+            return {"received": True, "ignored": True}
 
-    if not order:
-        raise HTTPException(
-            404,
-            "Commande GANSEKOU introuvable.",
+        product = payload.get("product") or {}
+        customer = payload.get("customer") or {}
+        product_id = product.get("id")
+        customer_email = (customer.get("email") or "").strip().lower()
+
+        if not product_id or not customer_email:
+            logger.warning(
+                "Pulse Snap ignoré : product.id ou customer.email absent. delivery=%s",
+                delivery_id,
+            )
+            return {"received": True, "ignored": True}
+
+        plan = (
+            db.query(SubscriptionPlan)
+            .filter(
+                SubscriptionPlan.chariow_product_id == product_id,
+                SubscriptionPlan.is_active.is_(True),
+                SubscriptionPlan.is_premium.is_(True),
+            )
+            .first()
         )
 
-    if (
-        metadata.get("gansekou_user_id") != str(order.user_id)
-        or metadata.get("gansekou_type") != order.order_type
-        or metadata.get("gansekou_reference") != order.external_reference
-    ):
-        raise HTTPException(
-            409,
-            "Métadonnées de commande incohérentes.",
+        if not plan:
+            logger.warning(
+                "Pulse Snap ignoré : produit Premium inconnu. product_id=%s",
+                product_id,
+            )
+            return {"received": True, "ignored": True}
+
+        matched_users = (
+            db.query(User)
+            .filter(func.lower(User.email) == customer_email)
+            .limit(2)
+            .all()
         )
+
+        if len(matched_users) != 1:
+            logger.warning(
+                "Pulse Snap ignoré : compte GANSEKOU absent ou e-mail ambigu. product_id=%s",
+                product_id,
+            )
+            return {"received": True, "ignored": True}
+
+        matched_user = matched_users[0]
+
+        order = (
+            db.query(ChariowPaymentOrder)
+            .filter(
+                ChariowPaymentOrder.user_id == matched_user.id,
+                ChariowPaymentOrder.plan_id == plan.id,
+                ChariowPaymentOrder.order_type == "SUBSCRIPTION",
+                ChariowPaymentOrder.chariow_product_id == product_id,
+                ChariowPaymentOrder.amount_xaf == plan.price_xaf,
+                ChariowPaymentOrder.currency == "XAF",
+                ChariowPaymentOrder.status == "PENDING",
+            )
+            .order_by(ChariowPaymentOrder.created_at.desc())
+            .with_for_update()
+            .first()
+        )
+
+        if not order:
+            logger.warning(
+                "Pulse Snap sans intention de paiement correspondante. email=%s product_id=%s delivery=%s",
+                customer_email,
+                product_id,
+                delivery_id,
+            )
+            return {"received": True, "ignored": True}
+
+        is_snap_order = True
 
     if order.pulse_delivery_id == delivery_id:
         return {
@@ -781,6 +865,22 @@ async def chariow_webhook(
                 409,
                 "Produit Chariow différent de la commande.",
             )
+
+        if is_snap_order:
+            customer = payload.get("customer") or {}
+            customer_email = (customer.get("email") or "").strip().lower()
+            matched_user_email = (
+                db.query(User.email)
+                .filter(User.id == order.user_id)
+                .scalar()
+                or ""
+            ).strip().lower()
+
+            if not customer_email or customer_email != matched_user_email:
+                raise HTTPException(
+                    409,
+                    "L'adresse e-mail du paiement ne correspond pas au compte GANSEKOU.",
+                )
 
         sale_amount = sale.get("amount") or {}
 
