@@ -52,6 +52,18 @@ class Settings(BaseSettings):
         "https://api.gansekou.com/api/v1/payments/paypal/cancel"
     )
 
+    # ========================================================
+    # CHARIOW CHECKOUT
+    # ========================================================
+
+    CHARIOW_API_BASE_URL: str = "https://api.chariow.com/v1"
+
+    CHARIOW_API_KEY: str = ""
+
+    CHARIOW_PULSE_SECRET: str = ""
+
+    CHARIOW_REDIRECT_URL: str = ""
+
     @field_validator("DATABASE_URL", mode="before")
     @classmethod
     def normalize_database_url(cls, value: str) -> str:
