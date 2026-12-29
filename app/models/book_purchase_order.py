@@ -27,7 +27,7 @@ class BookPurchaseOrder(Base):
             name="ck_book_purchase_orders_amount_positive",
         ),
         CheckConstraint(
-            "payment_method IN ('PAYPAL', 'MOBILE_MONEY', 'WHATSAPP')",
+            "payment_method IN ('PAYPAL', 'MOBILE_MONEY', 'WHATSAPP', 'CHARIOW')",
             name="ck_book_purchase_orders_payment_method",
         ),
         CheckConstraint(
