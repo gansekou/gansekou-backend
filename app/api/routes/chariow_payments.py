@@ -21,6 +21,7 @@ from fastapi import (
 from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session
+from urllib.parse import urlparse
 
 from app.core.config import settings
 from app.core.content_access import (
@@ -372,17 +373,16 @@ async def create_book_checkout(
 # PREMIUM SUBSCRIPTION
 # ============================================================
 
+
 @router.post("/subscriptions", status_code=201)
 def create_subscription_checkout(
     payload: SubscriptionCheckoutRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Create a local payment intent for the Chariow Snap widget.
-
-    Snap performs the actual checkout in the browser. The local PENDING order
-    is created first so the Pulse webhook can safely match the paid sale to
-    the authenticated GANSEKOU account by its exact email, product and amount.
+    """
+    Crée une intention de paiement GANSEKOU.
+    Le paiement réel est effectué par le widget Chariow Snap.
     """
 
     plan = (
@@ -397,27 +397,66 @@ def create_subscription_checkout(
 
     if not plan:
         raise HTTPException(
-            404,
-            "Formule Premium introuvable ou indisponible.",
+            status_code=404,
+            detail="Formule Premium introuvable ou indisponible.",
         )
 
     if plan.price_xaf <= 0 or plan.duration_days <= 0:
         raise HTTPException(
-            400,
-            "Paramètres tarifaires invalides.",
+            status_code=400,
+            detail="Paramètres tarifaires invalides.",
         )
 
-    if not plan.chariow_product_id:
+    product_id = (plan.chariow_product_id or "").strip()
+
+    if not product_id:
         raise HTTPException(
-            503,
-            "Identifiant du produit Chariow non configuré.",
+            status_code=503,
+            detail="Identifiant du produit Chariow non configuré.",
         )
 
     if not (current_user.email or "").strip():
         raise HTTPException(
-            400,
-            "Ajoutez une adresse e-mail à votre profil GANSEKOU avant le paiement.",
+            status_code=400,
+            detail=(
+                "Ajoutez une adresse e-mail à votre profil "
+                "GANSEKOU avant le paiement."
+            ),
         )
+
+    # --------------------------------------------------------
+    # URL centrale de la boutique Chariow
+    # --------------------------------------------------------
+
+    boutique_url = (settings.BOUTIQUE_URL or "").strip().rstrip("/")
+
+    if not boutique_url:
+        raise HTTPException(
+            status_code=503,
+            detail="L'adresse de la boutique Chariow n'est pas configurée.",
+        )
+
+    if not boutique_url.startswith(("https://", "http://")):
+        boutique_url = f"https://{boutique_url}"
+
+    parsed_url = urlparse(boutique_url)
+
+    if (
+        not parsed_url.netloc
+        or parsed_url.path not in ("", "/")
+        or parsed_url.query
+        or parsed_url.fragment
+    ):
+        raise HTTPException(
+            status_code=503,
+            detail="L'adresse BOUTIQUE_URL est invalide.",
+        )
+
+    checkout_url = f"{boutique_url}/{product_id}"
+
+    # --------------------------------------------------------
+    # Recherche d'une commande en attente
+    # --------------------------------------------------------
 
     pending = (
         db.query(ChariowPaymentOrder)
@@ -426,11 +465,12 @@ def create_subscription_checkout(
             ChariowPaymentOrder.plan_id == plan.id,
             ChariowPaymentOrder.order_type == "SUBSCRIPTION",
             ChariowPaymentOrder.status == "PENDING",
-            ChariowPaymentOrder.chariow_product_id == plan.chariow_product_id,
+            ChariowPaymentOrder.chariow_product_id == product_id,
             ChariowPaymentOrder.amount_xaf == plan.price_xaf,
         )
-        .order_by(ChariowPaymentOrder.created_at.desc())
-        .with_for_update()
+        .order_by(
+            ChariowPaymentOrder.created_at.desc()
+        )
         .first()
     )
 
@@ -439,35 +479,39 @@ def create_subscription_checkout(
             user_id=current_user.id,
             plan_id=plan.id,
             order_type="SUBSCRIPTION",
-            chariow_product_id=plan.chariow_product_id,
+            chariow_product_id=product_id,
             external_reference=(
                 f"GAN-SNAP-SUB-{uuid.uuid4().hex[:24].upper()}"
             ),
             amount_xaf=plan.price_xaf,
             currency="XAF",
             status="PENDING",
+            checkout_url=checkout_url,
         )
+
         db.add(pending)
-        db.commit()
-        db.refresh(pending)
+
     else:
-        db.commit()
+        # Actualise le lien si le domaine de la boutique change.
+        pending.checkout_url = checkout_url
+
+    db.commit()
+    db.refresh(pending)
 
     return {
         "provider": "CHARIOW",
         "checkout_mode": "SNAP",
         "order_id": str(pending.id),
         "external_reference": pending.external_reference,
-        "checkout_url": (
-            f"https://boutique.gansekou.com/{plan.chariow_product_id}"
-        ),
-        "snap_product_id": plan.chariow_product_id,
+        "checkout_url": checkout_url,
+        "snap_product_id": product_id,
         "status": pending.status,
         "amount_xaf": pending.amount_xaf,
         "currency": pending.currency,
-        "order_type": pending.order_type,
+        "order_type": "SUBSCRIPTION",
         "duration_days": plan.duration_days,
     }
+
 
 
 # ============================================================
