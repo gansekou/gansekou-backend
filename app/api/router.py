@@ -21,6 +21,7 @@ from app.api.routes import public_seo
 from app.api.routes import whatsapp_payments
 from app.api.routes import admin_whatsapp_payments
 from app.api.routes import paypal_payments
+from app.api.routes import chariow_payments
 
 from app.api.routes import auth, users, schools, education, contents, questions, notifications, sync
 from app.api.routes import ai_contextual
@@ -118,6 +119,12 @@ api_router.include_router(
     paypal_payments.router,
     prefix="/payments/paypal",
     tags=["PayPal Payments"],
+)
+
+api_router.include_router(
+    chariow_payments.router,
+    prefix="/payments/chariow",
+    tags=["Chariow Payments"],
 )
 
 api_router.include_router(
