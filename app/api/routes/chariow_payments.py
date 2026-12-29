@@ -558,6 +558,7 @@ def _grant_book_access(
 # ACTIVATE PREMIUM
 # ============================================================
 
+
 def _activate_subscription(
     db: Session,
     order: ChariowPaymentOrder,
@@ -576,33 +577,61 @@ def _activate_subscription(
             "Formule Premium associée à la commande introuvable."
         )
 
-    active = (
+    now = datetime.now(timezone.utc)
+
+    active_subscriptions = (
         db.query(UserSubscription)
         .filter(
             UserSubscription.user_id == order.user_id,
             UserSubscription.status == "ACTIVE",
         )
+        .order_by(UserSubscription.expires_at.desc())
         .with_for_update()
         .all()
     )
 
-    now = datetime.now(timezone.utc)
-
-    for subscription in active:
-        subscription.status = "EXPIRED"
-
-    db.add(
-        UserSubscription(
-            user_id=order.user_id,
-            plan_id=plan.id,
-            status="ACTIVE",
-            starts_at=now,
-            expires_at=now + timedelta(
-                days=plan.duration_days
-            ),
-            auto_renew=False,
-        )
+    current_active = next(
+        (
+            subscription
+            for subscription in active_subscriptions
+            if subscription.expires_at > now
+        ),
+        None,
     )
+
+    # Conserver un seul abonnement ACTIVE.
+    for subscription in active_subscriptions:
+        if subscription is not current_active:
+            subscription.status = "EXPIRED"
+
+    if current_active is not None:
+
+        # Prolonger à partir de l'échéance actuelle.
+        current_active.expires_at = (
+            current_active.expires_at
+            + timedelta(days=plan.duration_days)
+        )
+
+        current_active.plan_id = plan.id
+        current_active.status = "ACTIVE"
+        current_active.auto_renew = False
+
+    else:
+
+        # Aucun abonnement valide : démarrer maintenant.
+        db.add(
+            UserSubscription(
+                user_id=order.user_id,
+                plan_id=plan.id,
+                status="ACTIVE",
+                starts_at=now,
+                expires_at=now + timedelta(
+                    days=plan.duration_days
+                ),
+                auto_renew=False,
+            )
+        )
+
 
 
 # ============================================================
