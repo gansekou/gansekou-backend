@@ -51,6 +51,12 @@ class ContentCreate(BaseModel):
         description="Prix du livre en FCFA. 0 signifie gratuit."
     )
 
+    chariow_product_id: str | None = Field(
+        default=None,
+        max_length=100,
+        description="Identifiant du produit Chariow associé au livre payant.",
+    )
+
     is_available_offline: bool = False
     version: int = 1
 
@@ -62,14 +68,31 @@ class ContentCreate(BaseModel):
     ) -> str:
         return normalize_content_type(value)
 
-    @model_validator(mode="after")
-    def validate_book_price(self):
-        if self.content_type != "LIVRE" and self.price_xaf != 0:
+@model_validator(mode="after")
+def validate_book_price(self):
+    if self.content_type != "LIVRE":
+        if self.price_xaf != 0:
             raise ValueError(
                 "Le prix ne peut être défini que pour un contenu LIVRE."
             )
 
+        if self.chariow_product_id:
+            raise ValueError(
+                "Le Chariow Product ID ne peut être défini que pour un LIVRE."
+            )
+
         return self
+
+    product_id = (self.chariow_product_id or "").strip()
+
+    if self.price_xaf > 0 and not product_id:
+        raise ValueError(
+            "Le Chariow Product ID est obligatoire pour un livre payant."
+        )
+
+    self.chariow_product_id = product_id or None
+
+    return self
 
 
 class ContentResponse(ORMBaseSchema):
@@ -113,6 +136,8 @@ class ContentResponse(ORMBaseSchema):
     has_access: bool = True
 
     price_xaf: int = 0
+
+    chariow_product_id: str | None = None
 
     is_available_offline: bool
     version: int
