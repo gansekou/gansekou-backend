@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import re
 import uuid
+import logging
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -48,6 +49,8 @@ from app.services.user_notification_service import (
 
 
 router = APIRouter()
+
+logger = logging.getLogger(__name__)
 
 
 # ============================================================
@@ -252,6 +255,13 @@ async def _new_checkout(
 
     except Exception as exc:
 
+        logger.exception(
+            "ÉCHEC CHECKOUT CHARIOW | order_id=%s | type=%s | product_id=%s",
+            order.id,
+            order_type,
+            product_id,
+        )
+
         db.rollback()
 
         failed_order = (
@@ -260,6 +270,14 @@ async def _new_checkout(
             .first()
         )
 
+        if failed_order:
+            failed_order.status = "FAILED"
+            db.commit()
+
+        raise HTTPException(
+            502,
+            "Impossible de créer le paiement Chariow. Réessayez.",
+        ) from exc
         if failed_order:
             failed_order.status = "FAILED"
             db.commit()
