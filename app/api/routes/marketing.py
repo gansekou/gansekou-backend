@@ -185,6 +185,51 @@ def marketing_requires_human(message: str) -> bool:
     ]
 
     return any(term in normalized for term in sensitive_terms)
+
+def marketing_has_premium_intent(message: str) -> bool:
+    """
+    Détecte les demandes d'informations concernant
+    les offres et abonnements Premium GANSEKOU.
+    """
+
+    normalized = message.lower().strip()
+
+    premium_terms = [
+        "premium",
+        "abonnement",
+        "abonne",
+        "abonnée",
+        "m'abonner",
+        "je veux m'abonner",
+        "je souhaite m'abonner",
+        "s'abonner",
+        "souscrire",
+        "souscription",
+        "offre premium",
+        "offres premium",
+        "prix premium",
+        "tarif premium",
+        "combien coûte",
+        "combien coute",
+        "combien coûte l'abonnement",
+        "abonnement mensuel",
+        "abonnement annuel",
+        "accès premium",
+        "acces premium",
+        "premium subscription",
+        "subscribe",
+        "subscription",
+        "subscription price",
+        "premium plan",
+        "premium plans",
+        "monthly subscription",
+        "yearly subscription",
+    ]
+
+    return any(
+        term in normalized
+        for term in premium_terms
+    )
 # ============================================================
 # TELEGRAM WEBHOOK
 # ============================================================
