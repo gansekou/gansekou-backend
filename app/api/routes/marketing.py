@@ -221,12 +221,7 @@ async def telegram_webhook(
             detail="Secret webhook invalide.",
         )
 
-    if not settings.MARKETING_TELEGRAM_ENABLED:
-        return {
-            "ok": True,
-            "ignored": "marketing_disabled",
-        }
-
+    
     try:
         payload = await request.json()
     except Exception as exc:
