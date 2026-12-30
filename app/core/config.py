@@ -66,6 +66,17 @@ class Settings(BaseSettings):
 
     CHARIOW_REDIRECT_URL: str = ""
 
+    # ========================================================
+    # GANSEKOU AI MARKETING - TELEGRAM
+    # ========================================================
+
+    TELEGRAM_BOT_TOKEN: str = ""
+    TELEGRAM_BOT_USERNAME: str = ""
+    TELEGRAM_WEBHOOK_SECRET: str = ""
+
+    # Désactivé jusqu'à la configuration du webhook
+    MARKETING_TELEGRAM_ENABLED: bool = False
+
     @field_validator("DATABASE_URL", mode="before")
     @classmethod
     def normalize_database_url(cls, value: str) -> str:
