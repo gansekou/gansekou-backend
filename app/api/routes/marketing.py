@@ -490,10 +490,47 @@ async def telegram_webhook(
     # DEMANDES SENSIBLES : TRANSFERT HUMAIN
     # ------------------------------------------------------------
 
+    
     elif marketing_requires_human(user_message):
+
+        # Éviter de renvoyer une alerte à chaque message
+        # si le prospect est déjà en attente d'un conseiller.
+        already_waiting = lead.status == "NEEDS_HUMAN"
 
         lead.status = "NEEDS_HUMAN"
         db.commit()
+
+        if not already_waiting:
+            admin_message = (
+                "🔔 NOUVELLE DEMANDE DE CONSEILLER - GANSEKOU\n\n"
+                f"Prospect : {lead.first_name or ''} "
+                f"{lead.last_name or ''}\n"
+                f"Username : @{lead.username or 'non renseigné'}\n"
+                f"Telegram ID : {lead.telegram_user_id}\n"
+                f"Chat ID : {lead.telegram_chat_id}\n\n"
+                f"Message reçu :\n{user_message}\n\n"
+                "Statut : NEEDS_HUMAN\n"
+                "Action : examiner la demande et contacter le prospect."
+            )
+
+            try:
+                notification_result = (
+                    await telegram_marketing_service
+                    .notify_marketing_admins(admin_message)
+                )
+
+                if not notification_result.get("ok"):
+                    print(
+                        "[GANSEKOU MARKETING] "
+                        "Alerte administrateur non envoyée : "
+                        f"{notification_result}"
+                    )
+
+            except Exception as exc:
+                print(
+                    "[GANSEKOU MARKETING] "
+                    f"Erreur notification administrateur : {exc}"
+                )
 
         if language == "en":
             reply = (
@@ -510,6 +547,7 @@ async def telegram_webhook(
                 "Merci de patienter pendant que notre équipe examine "
                 "votre situation."
             )
+
 
     # ------------------------------------------------------------
     # INTELLIGENCE COMMERCIALE
