@@ -39,6 +39,14 @@ from app.services.telegram_marketing_service import (
     telegram_marketing_service,
 )
 
+from app.services.marketing_catalog_service import (
+    marketing_catalog_service,
+)
+
+from app.services.marketing_ai_service import (
+    marketing_ai_service,
+)
+
 
 router = APIRouter()
 
@@ -119,10 +127,64 @@ async def register_telegram_webhook(
         "webhook_url": webhook_url,
     }
 
+def marketing_requires_human(message: str) -> bool:
+    """
+    Détecte les sujets qui doivent être examinés par un conseiller.
+    Cette détection est volontairement indépendante de l'IA.
+    """
 
+    normalized = message.lower().strip()
+
+    sensitive_terms = [
+        "remboursement",
+        "rembourser",
+        "réclamation",
+        "reclamation",
+        "plainte",
+        "problème de paiement",
+        "probleme de paiement",
+        "paiement effectué",
+        "paiement effectue",
+        "paiement non reçu",
+        "paiement non recu",
+        "transaction",
+        "débloquer mon compte",
+        "debloquer mon compte",
+        "mon compte",
+        "accès premium",
+        "acces premium",
+        "abonnement activé",
+        "abonnement active",
+        "annuler mon abonnement",
+        "négocier",
+        "negocier",
+        "réduction personnalisée",
+        "reduction personnalisee",
+        "parler à un humain",
+        "parler a un humain",
+        "conseiller humain",
+        "responsable",
+        "human support",
+        "refund",
+        "reimbursement",
+        "complaint",
+        "payment problem",
+        "payment failed",
+        "payment not received",
+        "transaction",
+        "account access",
+        "premium access",
+        "cancel my subscription",
+        "speak to a human",
+        "human agent",
+        "negotiate",
+    ]
+
+    return any(term in normalized for term in sensitive_terms)
 # ============================================================
 # TELEGRAM WEBHOOK
 # ============================================================
+
 
 @router.post(
     "/telegram/webhook",
@@ -130,18 +192,14 @@ async def register_telegram_webhook(
 )
 async def telegram_webhook(
     request: Request,
-
     x_telegram_bot_api_secret_token: str | None = Header(
         default=None
     ),
-
     db: Session = Depends(get_db),
 ):
-
     expected_secret = settings.TELEGRAM_WEBHOOK_SECRET
 
     if not expected_secret:
-
         raise HTTPException(
             status_code=503,
             detail="Webhook Telegram non configuré.",
@@ -154,32 +212,34 @@ async def telegram_webhook(
             expected_secret,
         )
     ):
-
         raise HTTPException(
             status_code=403,
             detail="Secret webhook invalide.",
         )
 
     if not settings.MARKETING_TELEGRAM_ENABLED:
-
         return {
             "ok": True,
             "ignored": "marketing_disabled",
         }
 
-    payload = await request.json()
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Corps JSON Telegram invalide.",
+        ) from exc
 
     update_id = payload.get("update_id")
 
     if not isinstance(update_id, int):
-
         raise HTTPException(
             status_code=400,
             detail="update_id Telegram manquant.",
         )
 
-    # Protection contre les événements répétés.
-
+    # Éviter de traiter deux fois le même événement Telegram.
     existing = (
         db.query(MarketingTelegramUpdate)
         .filter_by(telegram_update_id=update_id)
@@ -187,7 +247,6 @@ async def telegram_webhook(
     )
 
     if existing:
-
         return {
             "ok": True,
             "duplicate": True,
@@ -204,153 +263,246 @@ async def telegram_webhook(
 
     chat_id = chat.get("id")
     telegram_user_id = sender.get("id")
-
     text = message.get("text")
 
     if not isinstance(chat_id, int):
-
         return {
             "ok": True,
             "ignored": "unsupported_update",
         }
 
-    # ========================================================
+    # Ne pas traiter les groupes comme des conversations commerciales
+    # privées. Le bot est destiné aux prospects en conversation directe.
+    if chat.get("type") != "private":
+        return {
+            "ok": True,
+            "ignored": "private_chat_only",
+        }
+
+    if not isinstance(telegram_user_id, int):
+        return {
+            "ok": True,
+            "ignored": "missing_sender",
+        }
+
+    # ------------------------------------------------------------
     # IDENTIFICATION DU PROSPECT
-    # ========================================================
+    # ------------------------------------------------------------
 
-    lead = None
+    lead = (
+        db.query(MarketingLead)
+        .filter_by(telegram_user_id=telegram_user_id)
+        .first()
+    )
 
-    if isinstance(telegram_user_id, int):
-
-        lead = (
-            db.query(MarketingLead)
-            .filter_by(
-                telegram_user_id=telegram_user_id
-            )
-            .first()
+    if lead is None:
+        lead = MarketingLead(
+            telegram_user_id=telegram_user_id,
+            telegram_chat_id=chat_id,
+            username=sender.get("username"),
+            first_name=sender.get("first_name"),
+            last_name=sender.get("last_name"),
+            language_code=sender.get("language_code"),
+            status="NEW",
+        )
+        db.add(lead)
+        db.flush()
+    else:
+        lead.telegram_chat_id = chat_id
+        lead.username = sender.get("username") or lead.username
+        lead.first_name = sender.get("first_name") or lead.first_name
+        lead.last_name = sender.get("last_name") or lead.last_name
+        lead.language_code = (
+            sender.get("language_code") or lead.language_code
         )
 
-        if lead is None:
+    lead.last_message_at = datetime.now(timezone.utc)
 
-            lead = MarketingLead(
-                telegram_user_id=telegram_user_id,
-                telegram_chat_id=chat_id,
-                username=sender.get("username"),
-                first_name=sender.get("first_name"),
-                last_name=sender.get("last_name"),
-                language_code=sender.get("language_code"),
-            )
-
-            db.add(lead)
-
-        else:
-
-            lead.telegram_chat_id = chat_id
-
-            lead.username = (
-                sender.get("username")
-                or lead.username
-            )
-
-            lead.first_name = (
-                sender.get("first_name")
-                or lead.first_name
-            )
-
-            lead.last_name = (
-                sender.get("last_name")
-                or lead.last_name
-            )
-
-            lead.language_code = (
-                sender.get("language_code")
-                or lead.language_code
-            )
-
-        lead.last_message_at = datetime.now(timezone.utc)
-
-    # ========================================================
+    # ------------------------------------------------------------
     # ENREGISTREMENT DE L'ÉVÉNEMENT
-    # ========================================================
+    # ------------------------------------------------------------
 
     update = MarketingTelegramUpdate(
         telegram_update_id=update_id,
         telegram_message_id=message.get("message_id"),
         chat_id=chat_id,
-
-        telegram_user_id=(
-            telegram_user_id
-            if isinstance(telegram_user_id, int)
-            else None
-        ),
-
+        telegram_user_id=telegram_user_id,
         lead=lead,
-
-        message_text=(
-            text
-            if isinstance(text, str)
-            else None
-        ),
-
-        update_type=(
-            "MESSAGE"
-            if message
-            else "UNSUPPORTED"
-        ),
-
+        message_text=text if isinstance(text, str) else None,
+        update_type="MESSAGE" if message else "UNSUPPORTED",
         payload=payload,
     )
 
     db.add(update)
 
     try:
-
         db.commit()
-
     except IntegrityError:
-
         db.rollback()
-
         return {
             "ok": True,
             "duplicate": True,
         }
 
-    # ========================================================
-    # ACCUSÉ DE RÉCEPTION INITIAL
-    # ========================================================
+    # Les messages sans texte sont enregistrés, mais ne sont pas
+    # transmis au moteur IA dans cette première version.
+    if not isinstance(text, str) or not text.strip():
+        return {
+            "ok": True,
+            "received": True,
+            "ignored": "non_text_message",
+        }
 
-    if isinstance(text, str) and text.strip():
+    user_message = text.strip()
+    language = (
+        "en"
+        if (lead.language_code or "").lower().startswith("en")
+        else "fr"
+    )
 
-        if text.strip().startswith("/start"):
+    # ------------------------------------------------------------
+    # COMMANDES TELEGRAM
+    # ------------------------------------------------------------
 
-            reply = (
-                "Bienvenue chez GANSEKOU ! 🎓\n\n"
-                "Nous vous aidons à découvrir nos livres "
-                "et ressources éducatives. "
-                "Un conseiller pourra vous orienter très bientôt."
-            )
+    if user_message.startswith("/start"):
+        reply = (
+            "Bienvenue chez GANSEKOU ! 🎓\n\n"
+            "Je suis l'assistant commercial de GANSEKOU. "
+            "Je peux vous aider à découvrir nos livres, cours, "
+            "exercices et sujets disponibles.\n\n"
+            "Que recherchez-vous aujourd'hui ?"
+        )
 
-        else:
+    elif user_message.startswith("/help"):
+        reply = (
+            "Bienvenue dans l'assistance GANSEKOU. 🎓\n\n"
+            "Vous pouvez me demander des informations sur nos "
+            "livres, cours, exercices et sujets.\n\n"
+            "Pour une question concernant un paiement, un "
+            "abonnement ou votre compte, demandez un conseiller."
+        )
 
-            reply = (
-                "Merci pour votre message. "
-                "Votre demande a bien été reçue par GANSEKOU. "
-                "Notre équipe pourra vous répondre."
-            )
-
+    elif user_message.startswith("/catalog"):
         try:
-
-            await telegram_marketing_service.send_message(
-                chat_id,
-                reply,
+            catalog_items = marketing_catalog_service.list_catalog(
+                db=db,
+                language=language,
+                limit=10,
             )
+
+            if not catalog_items:
+                reply = (
+                    "Le catalogue ne contient actuellement aucun "
+                    "contenu public à présenter. "
+                    "Vous pouvez nous préciser ce que vous recherchez."
+                )
+            else:
+                lines = ["📚 **Catalogue GANSEKOU**\n"]
+
+                for item in catalog_items:
+                    title = item.get("title") or "Titre non disponible"
+                    content_type = item.get("content_type") or "CONTENU"
+                    price = item.get("price_xaf")
+                    premium = item.get("is_premium")
+
+                    lines.append(f"• {title}")
+                    lines.append(f"  Type : {content_type}")
+
+                    if price is not None and price > 0:
+                        lines.append(f"  Prix : {price} FCFA")
+                    elif price == 0:
+                        lines.append("  Prix : non renseigné comme payant")
+
+                    if premium:
+                        lines.append("  Accès : Premium")
+
+                    lines.append("")
+
+                lines.append(
+                    "Quel contenu souhaitez-vous découvrir ?"
+                )
+                reply = "\n".join(lines)
+
+        except Exception:
+            reply = (
+                "Je rencontre momentanément une difficulté pour "
+                "consulter le catalogue GANSEKOU. "
+                "Veuillez réessayer dans quelques instants."
+            )
+
+    # ------------------------------------------------------------
+    # DEMANDES SENSIBLES : TRANSFERT À UN CONSEILLER
+    # ------------------------------------------------------------
+
+    elif marketing_requires_human(user_message):
+        lead.status = "NEEDS_HUMAN"
+        db.commit()
+
+        reply = (
+            "Merci pour votre message. 🙏\n\n"
+            "Votre demande nécessite l'intervention d'un conseiller "
+            "GANSEKOU. Elle est identifiée pour un traitement humain.\n\n"
+            "Merci de patienter pendant que notre équipe examine "
+            "votre situation."
+        )
+
+    # ------------------------------------------------------------
+    # INTELLIGENCE COMMERCIALE
+    # ------------------------------------------------------------
+
+    else:
+        try:
+            catalog_items = marketing_catalog_service.search_catalog(
+                db=db,
+                search_term=user_message,
+                language=language,
+                limit=10,
+            )
+
+            if marketing_ai_service.is_configured():
+                reply = await marketing_ai_service.generate_reply(
+                    user_message=user_message,
+                    catalog_items=catalog_items,
+                    language=language,
+                )
+            else:
+                reply = (
+                    "Merci pour votre intérêt pour GANSEKOU ! 🎓\n\n"
+                    "Notre assistant commercial intelligent est "
+                    "momentanément indisponible. "
+                    "Vous pouvez consulter notre catalogue avec "
+                    "la commande /catalog."
+                )
 
         except HTTPException:
+            reply = (
+                "Merci pour votre message. 🙏\n\n"
+                "Je rencontre momentanément une difficulté pour "
+                "traiter votre demande. "
+                "Vous pouvez réessayer dans quelques instants "
+                "ou demander un conseiller GANSEKOU."
+            )
 
-            # L'événement est déjà enregistré.
-            # Ne pas provoquer un nouveau traitement en boucle.
-            pass
+        except Exception:
+            reply = (
+                "Merci pour votre message. 🙏\n\n"
+                "Une difficulté technique est survenue. "
+                "Veuillez réessayer dans quelques instants."
+            )
+
+    # ------------------------------------------------------------
+    # ENVOI DE LA RÉPONSE TELEGRAM
+    # ------------------------------------------------------------
+
+    try:
+        await telegram_marketing_service.send_message(
+            chat_id,
+            reply,
+        )
+    except HTTPException:
+        # Le message entrant est déjà enregistré.
+        # Ne pas provoquer une boucle de réessai Telegram.
+        pass
 
     return {
         "ok": True,
