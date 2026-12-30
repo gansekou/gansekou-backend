@@ -5,41 +5,14 @@ from app.models.subscription_plan import SubscriptionPlan
 
 
 class MarketingSubscriptionService:
-    """
-    Consultation des offres Premium existantes de GANSEKOU.
 
-    Le service lit uniquement les plans actifs et Premium.
-    Il ne crée, ne modifie et n'active aucun abonnement.
-    """
-
-    @staticmethod
-    def _serialize_plan(plan: SubscriptionPlan) -> dict:
-        return {
-            "id": str(plan.id),
-            "code": plan.code,
-            "name": plan.name,
-            "price_xaf": plan.price_xaf,
-            "duration_days": plan.duration_days,
-            "period": plan.period,
-            "description": plan.description,
-            "is_premium": plan.is_premium,
-            "chariow_product_id": plan.chariow_product_id,
-            "purchase_available": bool(plan.chariow_product_id),
-        }
+    SUBSCRIPTION_URL = "https://app.gansekou.com/subscription"
 
     @staticmethod
     def list_active_plans(
         db: Session,
         period: str | None = None,
-    ) -> list[dict]:
-        """
-        Retourne les formules Premium actives.
-
-        period accepte :
-        - month
-        - year
-        - None pour toutes les formules.
-        """
+    ) -> list[SubscriptionPlan]:
 
         query = db.query(SubscriptionPlan).filter(
             SubscriptionPlan.is_active.is_(True),
@@ -47,138 +20,156 @@ class MarketingSubscriptionService:
         )
 
         if period:
-            normalized_period = period.strip().lower()
-
-            if normalized_period not in {"month", "year"}:
-                return []
-
             query = query.filter(
-                SubscriptionPlan.period == normalized_period
+                SubscriptionPlan.period == period
             )
 
-        plans = (
-            query
-            .order_by(
-                SubscriptionPlan.price_xaf.asc(),
-                SubscriptionPlan.duration_days.asc(),
-            )
-            .all()
-        )
-
-        return [
-            MarketingSubscriptionService._serialize_plan(plan)
-            for plan in plans
-        ]
-
-    @staticmethod
-    def get_plan_by_code(
-        db: Session,
-        code: str,
-    ) -> dict | None:
-        """
-        Recherche une formule Premium active par son code.
-        """
-
-        if not code or not code.strip():
-            return None
-
-        plan = (
-            db.query(SubscriptionPlan)
-            .filter(
-                SubscriptionPlan.code == code.strip(),
-                SubscriptionPlan.is_active.is_(True),
-                SubscriptionPlan.is_premium.is_(True),
-            )
-            .first()
-        )
-
-        if plan is None:
-            return None
-
-        return MarketingSubscriptionService._serialize_plan(plan)
+        return query.order_by(
+            SubscriptionPlan.price_xaf.asc(),
+            SubscriptionPlan.duration_days.asc(),
+        ).all()
 
     @staticmethod
     def build_offers_message(
         db: Session,
         language: str = "fr",
     ) -> str:
-        """
-        Prépare une présentation commerciale à partir
-        des formules réellement enregistrées en base.
-        """
 
         plans = MarketingSubscriptionService.list_active_plans(db)
 
-        english = language.lower().startswith("en")
-
         if not plans:
-            if english:
+            if language == "en":
                 return (
-                    "GANSEKOU Premium offers are temporarily "
-                    "unavailable. Please contact our team for details."
+                    "No Premium subscription is currently available. "
+                    "Please contact the GANSEKOU team."
                 )
 
             return (
-                "Les formules GANSEKOU Premium ne sont actuellement "
-                "pas disponibles. Contactez notre équipe pour obtenir "
-                "plus d'informations."
+                "Aucune formule Premium n'est actuellement disponible. "
+                "Veuillez contacter l'équipe GANSEKOU."
             )
 
-        if english:
+        if language == "en":
             lines = [
-                "🌟 GANSEKOU PREMIUM",
-                "",
-                "Discover the available subscription plans:",
+                "🌟 GANSEKOU PREMIUM SUBSCRIPTIONS",
                 "",
             ]
         else:
             lines = [
-                "🌟 GANSEKOU PREMIUM",
-                "",
-                "Découvrez nos formules d'abonnement disponibles :",
+                "🌟 ABONNEMENTS GANSEKOU PREMIUM",
                 "",
             ]
 
-        for plan in plans:
-            lines.append(f"**{plan['name']}**")
-            lines.append(
-                f"💰 {plan['price_xaf']:,} FCFA".replace(",", " ")
-            )
+        monthly = [p for p in plans if p.period == "month"]
+        yearly = [p for p in plans if p.period == "year"]
+        other = [
+            p for p in plans
+            if p.period not in ("month", "year")
+        ]
 
-            if english:
+        sections = [
+            (
+                monthly,
+                "📅 FORMULES MENSUELLES"
+                if language == "fr"
+                else "📅 MONTHLY PLANS",
+            ),
+            (
+                yearly,
+                "🗓️ FORMULES ANNUELLES"
+                if language == "fr"
+                else "🗓️ YEARLY PLANS",
+            ),
+            (
+                other,
+                "✨ AUTRES FORMULES"
+                if language == "fr"
+                else "✨ OTHER PLANS",
+            ),
+        ]
+
+        for section_plans, title in sections:
+            if not section_plans:
+                continue
+
+            lines.append(title)
+
+            for plan in section_plans:
+                price = f"{plan.price_xaf:,}".replace(",", " ")
+
+                lines.append("")
+                lines.append(f"• {plan.name}")
                 lines.append(
-                    f"Duration: {plan['duration_days']} days"
+                    f"  💰 {price} FCFA"
                 )
-            else:
                 lines.append(
-                    f"Durée : {plan['duration_days']} jours"
+                    f"  ⏳ {plan.duration_days} jours"
                 )
 
-            if plan.get("description"):
-                lines.append(plan["description"])
-
-            if not plan["purchase_available"]:
-                if english:
+                if plan.description:
                     lines.append(
-                        "Purchase link: contact our team."
-                    )
-                else:
-                    lines.append(
-                        "Souscription : contactez notre équipe."
+                        f"  {plan.description.strip()}"
                     )
 
-            lines.append("")
+                if (
+                    not plan.chariow_product_id
+                    or plan.price_xaf <= 0
+                    or plan.duration_days <= 0
+                ):
+                    lines.append(
+                        "  ⚠️ Paiement en ligne momentanément indisponible."
+                        if language == "fr"
+                        else "  ⚠️ Online payment is currently unavailable."
+                    )
 
-        if english:
-            lines.append(
-                "Would you like help choosing a subscription plan?"
-            )
+        lines.append("")
+
+        if language == "en":
+            lines.extend([
+                "To subscribe:",
+                "1. Open your GANSEKOU account.",
+                "2. Sign in.",
+                "3. Choose your Premium plan.",
+                "4. Continue to payment.",
+                "",
+                "Your subscription will be activated according "
+                "to the payment confirmation received by GANSEKOU.",
+            ])
         else:
-            lines.append(
-                "Souhaitez-vous de l'aide pour choisir votre formule ?"
-            )
+            lines.extend([
+                "Pour souscrire :",
+                "1. Ouvrez votre compte GANSEKOU.",
+                "2. Connectez-vous.",
+                "3. Choisissez votre formule Premium.",
+                "4. Continuez vers le paiement.",
+                "",
+                "Votre abonnement sera activé après confirmation "
+                "du paiement par GANSEKOU.",
+            ])
 
         return "\n".join(lines)
+
+    @staticmethod
+    def build_subscription_keyboard(
+        language: str = "fr",
+    ) -> dict:
+
+        button_text = (
+            "View plans and pay"
+            if language == "en"
+            else "Voir les formules et payer"
+        )
+
+        return {
+            "inline_keyboard": [
+                [
+                    {
+                        "text": button_text,
+                        "url": MarketingSubscriptionService.SUBSCRIPTION_URL,
+                    }
+                ]
+            ]
+        }
 
 
 marketing_subscription_service = MarketingSubscriptionService()
