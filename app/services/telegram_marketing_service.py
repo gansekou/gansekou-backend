@@ -1,120 +1,79 @@
-import httpx
 
-from fastapi import HTTPException
+import httpx
 
 from app.core.config import settings
 
 
 class TelegramMarketingService:
 
-    API_BASE = "https://api.telegram.org"
-
-    @staticmethod
-    def is_configured() -> bool:
+    def is_configured(self) -> bool:
         return bool(settings.TELEGRAM_BOT_TOKEN)
 
     async def register_webhook(
         self,
         webhook_url: str,
         secret_token: str,
-    ) -> bool:
+    ) -> dict:
 
-        if not settings.TELEGRAM_BOT_TOKEN:
-            raise HTTPException(
-                status_code=503,
-                detail="Bot Telegram non configuré.",
+        if not self.is_configured():
+            raise RuntimeError(
+                "Telegram bot token is not configured."
             )
 
         url = (
-            f"{self.API_BASE}/bot"
-            f"{settings.TELEGRAM_BOT_TOKEN}/setWebhook"
+            f"https://api.telegram.org/"
+            f"bot{settings.TELEGRAM_BOT_TOKEN}/setWebhook"
         )
 
-        try:
+        payload = {
+            "url": webhook_url,
+            "secret_token": secret_token,
+            "allowed_updates": [
+                "message",
+                "edited_message",
+            ],
+        }
 
-            async with httpx.AsyncClient(timeout=15.0) as client:
-
-                response = await client.post(
-                    url,
-                    json={
-                        "url": webhook_url,
-                        "secret_token": secret_token,
-                        "allowed_updates": [
-                            "message",
-                            "edited_message",
-                        ],
-                    },
-                )
-
-                response.raise_for_status()
-
-                data = response.json()
-
-        except httpx.HTTPError as exc:
-
-            raise HTTPException(
-                status_code=502,
-                detail="Impossible d'enregistrer le webhook Telegram.",
-            ) from exc
-
-        if not data.get("ok"):
-
-            raise HTTPException(
-                status_code=502,
-                detail="Telegram a refusé l'enregistrement du webhook.",
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.post(
+                url,
+                json=payload,
             )
-
-        return True
+            response.raise_for_status()
+            return response.json()
 
     async def send_message(
         self,
-        chat_id: int,
+        chat_id: int | str,
         text: str,
-    ) -> int:
+        reply_markup: dict | None = None,
+    ) -> dict:
 
-        if not settings.TELEGRAM_BOT_TOKEN:
-
-            raise HTTPException(
-                status_code=503,
-                detail="Bot Telegram non configuré.",
+        if not self.is_configured():
+            raise RuntimeError(
+                "Telegram bot token is not configured."
             )
 
         url = (
-            f"{self.API_BASE}/bot"
-            f"{settings.TELEGRAM_BOT_TOKEN}/sendMessage"
+            f"https://api.telegram.org/"
+            f"bot{settings.TELEGRAM_BOT_TOKEN}/sendMessage"
         )
 
-        try:
+        payload = {
+            "chat_id": chat_id,
+            "text": text,
+        }
 
-            async with httpx.AsyncClient(timeout=15.0) as client:
+        if reply_markup:
+            payload["reply_markup"] = reply_markup
 
-                response = await client.post(
-                    url,
-                    json={
-                        "chat_id": chat_id,
-                        "text": text,
-                    },
-                )
-
-                response.raise_for_status()
-
-                data = response.json()
-
-        except httpx.HTTPError as exc:
-
-            raise HTTPException(
-                status_code=502,
-                detail="Impossible de communiquer avec Telegram.",
-            ) from exc
-
-        if not data.get("ok"):
-
-            raise HTTPException(
-                status_code=502,
-                detail="Telegram a refusé le message.",
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.post(
+                url,
+                json=payload,
             )
-
-        return int(data["result"]["message_id"])
+            response.raise_for_status()
+            return response.json()
 
 
 telegram_marketing_service = TelegramMarketingService()
