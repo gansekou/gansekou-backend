@@ -25,6 +25,9 @@ from app.api.routes import chariow_payments
 
 from app.api.routes import auth, users, schools, education, contents, questions, notifications, sync
 from app.api.routes import ai_contextual
+
+from app.api.routes import marketing
+
 api_router = APIRouter()
 
 api_router.include_router(users.router, prefix="/users", tags=["Users"])
@@ -157,4 +160,12 @@ api_router.include_router(
     tags=["Public SEO"],
 )
 
+# ============================================================
+# GANSEKOU AI MARKETING
+# ============================================================
 
+api_router.include_router(
+    marketing.router,
+    prefix="/marketing",
+    tags=["GANSEKOU AI Marketing"],
+)
