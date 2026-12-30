@@ -74,6 +74,8 @@ class Settings(BaseSettings):
     TELEGRAM_BOT_USERNAME: str = ""
     TELEGRAM_WEBHOOK_SECRET: str = ""
 
+    MARKETING_ADMIN_TELEGRAM_CHAT_IDS: str = ""
+
     # ========================================================
     # GANSEKOU AI MARKETING - INTELLIGENCE ARTIFICIELLE
     # ========================================================
