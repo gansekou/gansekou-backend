@@ -75,5 +75,55 @@ class TelegramMarketingService:
             response.raise_for_status()
             return response.json()
 
+   
+    async def notify_marketing_admins(
+        self,
+        text: str,
+    ) -> dict:
+
+        raw_chat_ids = (
+            settings.MARKETING_ADMIN_TELEGRAM_CHAT_IDS or ""
+        )
+
+        chat_ids = [
+            value.strip()
+            for value in raw_chat_ids.split(",")
+            if value.strip()
+        ]
+
+        if not chat_ids:
+            return {
+                "ok": False,
+                "reason": "no_admin_chat_ids_configured",
+            }
+
+        results = []
+
+        for chat_id in chat_ids:
+            try:
+                result = await self.send_message(
+                    chat_id=chat_id,
+                    text=text,
+                )
+
+                results.append({
+                    "chat_id": chat_id,
+                    "sent": True,
+                    "result": result,
+                })
+
+            except Exception as exc:
+                results.append({
+                    "chat_id": chat_id,
+                    "sent": False,
+                    "error": str(exc),
+                })
+
+        return {
+            "ok": all(item["sent"] for item in results),
+            "results": results,
+        }
+
+
 
 telegram_marketing_service = TelegramMarketingService()
