@@ -364,35 +364,81 @@ async def telegram_webhook(
         else "fr"
     )
 
+    
     # ------------------------------------------------------------
-    # COMMANDES TELEGRAM
+    # COMMANDES TELEGRAM ET TRAITEMENT DES MESSAGES
     # ------------------------------------------------------------
+
+    # Aucun bouton par défaut.
+    reply_markup = None
 
     if user_message.startswith("/start"):
-        reply = (
-            "Bienvenue chez GANSEKOU ! 🎓\n\n"
-            "Je suis l'assistant commercial de GANSEKOU. "
-            "Je peux vous aider à découvrir nos livres, cours, "
-            "exercices et sujets disponibles.\n\n"
-            "Que recherchez-vous aujourd'hui ?"
-        )
+
+        if language == "en":
+            reply = (
+                "Welcome to GANSEKOU! 🎓\n\n"
+                "I am GANSEKOU's commercial assistant. "
+                "I can help you discover our books, courses, "
+                "exercises and available exam papers.\n\n"
+                "What are you looking for today?"
+            )
+        else:
+            reply = (
+                "Bienvenue chez GANSEKOU ! 🎓\n\n"
+                "Je suis l'assistant commercial de GANSEKOU. "
+                "Je peux vous aider à découvrir nos livres, cours, "
+                "exercices et sujets disponibles.\n\n"
+                "Que recherchez-vous aujourd'hui ?"
+            )
 
     elif user_message.startswith("/help"):
-        reply = (
-            "Bienvenue dans l'assistance GANSEKOU. 🎓\n\n"
-            "Vous pouvez me demander des informations sur nos "
-            "livres, cours, exercices et sujets.\n\n"
-            "Pour une question concernant un paiement, un "
-            "abonnement ou votre compte, demandez un conseiller."
-        )
 
-    elif user_message.startswith("/premium"):
+        if language == "en":
+            reply = (
+                "Welcome to GANSEKOU support. 🎓\n\n"
+                "You can ask me about our books, courses, "
+                "exercises and exam papers.\n\n"
+                "For payment, subscription or account issues, "
+                "please request a human advisor."
+            )
+        else:
+            reply = (
+                "Bienvenue dans l'assistance GANSEKOU. 🎓\n\n"
+                "Vous pouvez me demander des informations sur nos "
+                "livres, cours, exercices et sujets.\n\n"
+                "Pour une question concernant un paiement, un "
+                "abonnement ou votre compte, demandez un conseiller."
+            )
+
+    # ------------------------------------------------------------
+    # PREMIUM : COMMANDE OU DEMANDE NATURELLE
+    # ------------------------------------------------------------
+
+    elif (
+        user_message.startswith("/premium")
+        or marketing_has_premium_intent(user_message)
+    ):
+
+        lead.status = "INTERESTED_PREMIUM"
+        db.commit()
+
         reply = marketing_subscription_service.build_offers_message(
             db=db,
             language=language,
         )
 
+        reply_markup = (
+            marketing_subscription_service.build_subscription_keyboard(
+                language=language,
+            )
+        )
+
+    # ------------------------------------------------------------
+    # CATALOGUE
+    # ------------------------------------------------------------
+
     elif user_message.startswith("/catalog"):
+
         try:
             catalog_items = marketing_catalog_service.list_catalog(
                 db=db,
@@ -407,7 +453,7 @@ async def telegram_webhook(
                     "Vous pouvez nous préciser ce que vous recherchez."
                 )
             else:
-                lines = ["📚 **Catalogue GANSEKOU**\n"]
+                lines = ["📚 Catalogue GANSEKOU\n"]
 
                 for item in catalog_items:
                     title = item.get("title") or "Titre non disponible"
@@ -441,26 +487,36 @@ async def telegram_webhook(
             )
 
     # ------------------------------------------------------------
-    # DEMANDES SENSIBLES : TRANSFERT À UN CONSEILLER
+    # DEMANDES SENSIBLES : TRANSFERT HUMAIN
     # ------------------------------------------------------------
 
     elif marketing_requires_human(user_message):
+
         lead.status = "NEEDS_HUMAN"
         db.commit()
 
-        reply = (
-            "Merci pour votre message. 🙏\n\n"
-            "Votre demande nécessite l'intervention d'un conseiller "
-            "GANSEKOU. Elle est identifiée pour un traitement humain.\n\n"
-            "Merci de patienter pendant que notre équipe examine "
-            "votre situation."
-        )
+        if language == "en":
+            reply = (
+                "Thank you for your message. 🙏\n\n"
+                "Your request requires assistance from a GANSEKOU "
+                "advisor. It has been identified for human review.\n\n"
+                "Please wait while our team examines your situation."
+            )
+        else:
+            reply = (
+                "Merci pour votre message. 🙏\n\n"
+                "Votre demande nécessite l'intervention d'un conseiller "
+                "GANSEKOU. Elle est identifiée pour un traitement humain.\n\n"
+                "Merci de patienter pendant que notre équipe examine "
+                "votre situation."
+            )
 
     # ------------------------------------------------------------
     # INTELLIGENCE COMMERCIALE
     # ------------------------------------------------------------
 
-        else:
+    else:
+
         try:
             catalog_items = marketing_catalog_service.search_catalog(
                 db=db,
@@ -474,25 +530,27 @@ async def telegram_webhook(
             )
 
             if marketing_ai_service.is_configured():
+
                 reply = await marketing_ai_service.generate_reply(
                     user_message=user_message,
                     catalog_items=catalog_items,
                     language=language,
                     subscription_plans=subscription_plans,
                 )
-            else:
-                reply = (
-                    "Merci pour votre intérêt pour GANSEKOU ! 🎓\n\n"
-                    "Vous pouvez découvrir nos ressources avec "
-                    "/catalog et nos abonnements Premium avec /premium."
-                )
 
-        except HTTPException:
-            reply = (
-                "Merci pour votre message. "
-                "Je rencontre momentanément une difficulté. "
-                "Veuillez réessayer ou demander un conseiller."
-            )
+            else:
+                if language == "en":
+                    reply = (
+                        "Thank you for your interest in GANSEKOU! 🎓\n\n"
+                        "Discover our resources with /catalog "
+                        "and our Premium plans with /premium."
+                    )
+                else:
+                    reply = (
+                        "Merci pour votre intérêt pour GANSEKOU ! 🎓\n\n"
+                        "Découvrez nos ressources avec /catalog "
+                        "et nos abonnements Premium avec /premium."
+                    )
 
         except Exception:
             reply = (
@@ -500,19 +558,24 @@ async def telegram_webhook(
                 "Veuillez réessayer dans quelques instants."
             )
 
+
+    
     # ------------------------------------------------------------
     # ENVOI DE LA RÉPONSE TELEGRAM
     # ------------------------------------------------------------
 
     try:
         await telegram_marketing_service.send_message(
-            chat_id,
-            reply,
+            chat_id=chat_id,
+            text=reply,
+            reply_markup=reply_markup,
         )
-    except HTTPException:
-        # Le message entrant est déjà enregistré.
-        # Ne pas provoquer une boucle de réessai Telegram.
-        pass
+
+    except Exception as exc:
+        print(
+            f"[GANSEKOU MARKETING] "
+            f"Erreur envoi Telegram : {exc}"
+        )
 
     return {
         "ok": True,
@@ -695,14 +758,20 @@ async def approve_marketing_action(
 
     try:
 
-        message_id = await telegram_marketing_service.send_message(
+        telegram_result = await telegram_marketing_service.send_message(
             action.target_chat_id,
             action.message_text,
         )
-
+        
+        result_data = telegram_result.get("result", {})
+        message_id = result_data.get("message_id")
+        
         action.status = "SENT"
-
-        action.provider_message_id = message_id
+        action.provider_message_id = (
+            str(message_id) if message_id is not None else None
+        )
+        action.sent_at = datetime.now(timezone.utc)
+        action.error_message = None
 
         action.sent_at = datetime.now(timezone.utc)
 
