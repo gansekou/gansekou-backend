@@ -343,6 +343,16 @@ async def telegram_webhook(
             "duplicate": True,
         }
 
+    # En mode désactivé, on enregistre les prospects
+    # mais on ne déclenche aucune réponse automatique.
+    if not settings.MARKETING_TELEGRAM_ENABLED:
+        return {
+            "ok": True,
+            "received": True,
+            "stored": True,
+            "marketing_disabled": True,
+        }
+
     # Les messages sans texte sont enregistrés, mais ne sont pas
     # transmis au moteur IA dans cette première version.
     if not isinstance(text, str) or not text.strip():
