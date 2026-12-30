@@ -47,6 +47,10 @@ from app.services.marketing_ai_service import (
     marketing_ai_service,
 )
 
+from app.services.marketing_subscription_service import (
+    marketing_subscription_service,
+)
+
 
 router = APIRouter()
 
@@ -382,6 +386,12 @@ async def telegram_webhook(
             "abonnement ou votre compte, demandez un conseiller."
         )
 
+    elif user_message.startswith("/premium"):
+        reply = marketing_subscription_service.build_offers_message(
+            db=db,
+            language=language,
+        )
+
     elif user_message.startswith("/catalog"):
         try:
             catalog_items = marketing_catalog_service.list_catalog(
@@ -450,7 +460,7 @@ async def telegram_webhook(
     # INTELLIGENCE COMMERCIALE
     # ------------------------------------------------------------
 
-    else:
+        else:
         try:
             catalog_items = marketing_catalog_service.search_catalog(
                 db=db,
@@ -459,33 +469,33 @@ async def telegram_webhook(
                 limit=10,
             )
 
+            subscription_plans = (
+                marketing_subscription_service.list_active_plans(db)
+            )
+
             if marketing_ai_service.is_configured():
                 reply = await marketing_ai_service.generate_reply(
                     user_message=user_message,
                     catalog_items=catalog_items,
                     language=language,
+                    subscription_plans=subscription_plans,
                 )
             else:
                 reply = (
                     "Merci pour votre intérêt pour GANSEKOU ! 🎓\n\n"
-                    "Notre assistant commercial intelligent est "
-                    "momentanément indisponible. "
-                    "Vous pouvez consulter notre catalogue avec "
-                    "la commande /catalog."
+                    "Vous pouvez découvrir nos ressources avec "
+                    "/catalog et nos abonnements Premium avec /premium."
                 )
 
         except HTTPException:
             reply = (
-                "Merci pour votre message. 🙏\n\n"
-                "Je rencontre momentanément une difficulté pour "
-                "traiter votre demande. "
-                "Vous pouvez réessayer dans quelques instants "
-                "ou demander un conseiller GANSEKOU."
+                "Merci pour votre message. "
+                "Je rencontre momentanément une difficulté. "
+                "Veuillez réessayer ou demander un conseiller."
             )
 
         except Exception:
             reply = (
-                "Merci pour votre message. 🙏\n\n"
                 "Une difficulté technique est survenue. "
                 "Veuillez réessayer dans quelques instants."
             )
