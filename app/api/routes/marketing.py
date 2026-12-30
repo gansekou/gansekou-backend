@@ -465,8 +465,11 @@ async def telegram_webhook(
     # ------------------------------------------------------------
 
     elif (
-        user_message.startswith("/premium")
-        or marketing_has_premium_intent(user_message)
+        (
+            user_message.startswith("/premium")
+            or marketing_has_premium_intent(user_message)
+        )
+        and not marketing_requires_human(user_message)
     ):
 
         lead.status = "INTERESTED_PREMIUM"
