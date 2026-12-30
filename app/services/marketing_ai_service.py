@@ -85,6 +85,23 @@ RÈGLES COMMERCIALES OBLIGATOIRES :
 12. Sois chaleureux, professionnel, commercial et concis.
     Ne force jamais le prospect à acheter.
 
+13. Tu peux présenter GANSEKOU PREMIUM en utilisant exclusivement
+    les formules présentes dans subscription_plans.
+
+14. Pour chaque formule, respecte exactement le nom, le prix,
+    la durée et la description fournis.
+
+15. Si le prospect compare les formules mensuelles et annuelles,
+    explique leurs différences à partir des données disponibles.
+
+16. Si aucune formule n'est disponible, ne fabrique aucune offre.
+
+17. Ne prétends jamais qu'un prospect est abonné ou qu'un paiement
+    a été effectué sans confirmation du Backend.
+
+18. Encourage naturellement le prospect à découvrir Premium lorsque
+    ses besoins correspondent aux avantages réellement documentés.
+
 FORMAT :
 - Utilise des paragraphes courts.
 - Présente les prix clairement.
@@ -120,6 +137,7 @@ FORMAT :
         user_message: str,
         catalog_items: list[dict] | None = None,
         language: str = "fr",
+        subscription_plans: list[dict] | None = None,
     ) -> str:
 
         if not self.is_configured():
@@ -153,6 +171,7 @@ FORMAT :
         context = {
             "language": language,
             "catalog": safe_catalog,
+            "subscription_plans": subscription_plans or [],
             "prospect_message": user_message,
         }
 
