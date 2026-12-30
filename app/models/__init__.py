@@ -55,3 +55,13 @@ from app.models.subscription_payment_request import SubscriptionPaymentRequest
 from app.models.content_view_event import ContentViewEvent
 
 from app.models.chariow_payment_order import ChariowPaymentOrder
+
+# ============================================================
+# GANSEKOU AI MARKETING
+# ============================================================
+
+from app.models.marketing_lead import (
+    MarketingLead,
+    MarketingTelegramUpdate,
+    MarketingAction,
+)
