@@ -684,6 +684,62 @@ async def telegram_webhook(
                 marketing_subscription_service.list_active_plans(db)
             )
 
+            # ------------------------------------------------
+            # MÉMOIRE CONVERSATIONNELLE DU PROSPECT
+            # ------------------------------------------------
+
+            previous_updates = (
+                db.query(MarketingTelegramUpdate)
+                .filter(
+                    MarketingTelegramUpdate.lead_id == lead.id,
+                    MarketingTelegramUpdate.id != update.id,
+                    MarketingTelegramUpdate.update_type == "MESSAGE",
+                )
+                .order_by(
+                    MarketingTelegramUpdate.received_at.desc()
+                )
+                .limit(12)
+                .all()
+            )
+
+            previous_updates.reverse()
+
+            conversation_history = []
+
+            for previous_update in previous_updates:
+
+                previous_text = previous_update.message_text
+
+                if (
+                    isinstance(previous_text, str)
+                    and previous_text.strip()
+                ):
+                    conversation_history.append({
+                        "role": "user",
+                        "content": previous_text.strip(),
+                    })
+
+                previous_payload = previous_update.payload or {}
+
+                assistant_reply = previous_payload.get(
+                    "assistant_reply"
+                )
+
+                assistant_sent = previous_payload.get(
+                    "assistant_sent",
+                    False,
+                )
+
+                if (
+                    assistant_sent
+                    and isinstance(assistant_reply, str)
+                    and assistant_reply.strip()
+                ):
+                    conversation_history.append({
+                        "role": "assistant",
+                        "content": assistant_reply.strip(),
+                    })
+
             if not marketing_ai_service.is_configured():
                 print(
                     "[GANSEKOU MARKETING] "
@@ -710,8 +766,8 @@ async def telegram_webhook(
                     catalog_items=catalog_items,
                     language=language,
                     subscription_plans=subscription_plans,
+                    conversation_history=conversation_history,
                 )
-
         except Exception as exc:
 
             print(
