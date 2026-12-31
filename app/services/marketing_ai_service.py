@@ -84,6 +84,38 @@ RÈGLES COMMERCIALES :
 
 7. Si une information manque, indique-le honnêtement.
 
+
+DONNÉES ET ANALYSE DES FORMULES PREMIUM :
+
+8. Les données subscription_plans contiennent les formules
+   Premium officielles et actives de GANSEKOU.
+
+9. Chaque formule possède notamment :
+   - name : nom commercial ;
+   - price_xaf : prix en FCFA ;
+   - duration_days : durée en jours ;
+   - period : période ;
+   - description : description commerciale.
+
+10. Lorsque le prospect demande une comparaison, compare
+    réellement les formules disponibles.
+
+11. Explique les différences de prix, de durée et de description
+    à partir des données fournies.
+
+12. Ne dis jamais que les informations des formules sont
+    indisponibles lorsque subscription_plans contient ces données.
+
+13. Si une donnée précise manque, explique uniquement ce point
+    sans prétendre que toutes les informations sont indisponibles.
+
+14. Ne prétends jamais qu'un prospect est abonné ou qu'un paiement
+    a été effectué sans confirmation du Backend.
+
+15. Encourage naturellement le prospect à découvrir Premium
+    lorsque ses besoins correspondent aux avantages documentés.
+
+
 GESTION DES PROBLÈMES :
 
 Lorsqu'un prospect explique qu'il a payé mais ne peut pas accéder
@@ -179,14 +211,58 @@ comme un fait vérifié.
                 detail="Le message est trop long.",
             )
 
+        
         safe_catalog = (catalog_items or [])[:self.MAX_CATALOG_ITEMS]
+
+        # ----------------------------------------------------
+        # CONVERSION DES FORMULES SQLALCHEMY EN DONNÉES LISIBLES
+        # ----------------------------------------------------
+
+        safe_subscription_plans = []
+
+        for plan in (subscription_plans or []):
+
+            if isinstance(plan, dict):
+                plan_data = {
+                    "name": plan.get("name"),
+                    "code": plan.get("code"),
+                    "price_xaf": plan.get("price_xaf"),
+                    "duration_days": plan.get("duration_days"),
+                    "period": plan.get("period"),
+                    "description": plan.get("description"),
+                    "is_active": plan.get("is_active"),
+                    "is_premium": plan.get("is_premium"),
+                }
+
+            else:
+                plan_data = {
+                    "name": plan.name,
+                    "code": plan.code,
+                    "price_xaf": plan.price_xaf,
+                    "duration_days": plan.duration_days,
+                    "period": plan.period,
+                    "description": plan.description,
+                    "is_active": plan.is_active,
+                    "is_premium": plan.is_premium,
+                }
+
+            if (
+                plan_data["is_active"]
+                and plan_data["is_premium"]
+            ):
+                safe_subscription_plans.append(plan_data)
+
+        # ----------------------------------------------------
+        # CONTEXTE COMMERCIAL TRANSMIS À DEEPSEEK
+        # ----------------------------------------------------
 
         context = {
             "language": language,
             "catalog": safe_catalog,
-            "subscription_plans": subscription_plans or [],
+            "subscription_plans": safe_subscription_plans,
             "prospect_message": user_message,
         }
+
 
         try:
             response = await self.client.chat.completions.create(
