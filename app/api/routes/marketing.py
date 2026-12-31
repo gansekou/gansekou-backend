@@ -794,56 +794,34 @@ async def telegram_webhook(
 
     assistant_sent = False
 
-    
     try:
         telegram_result = await telegram_marketing_service.send_message(
             chat_id=chat_id,
             text=reply,
             reply_markup=reply_markup,
         )
-
+    
         assistant_sent = bool(telegram_result.get("ok"))
-
+    
         print(
-            "[GANSEKOU MARKETING] "
-            f"Réponse Telegram envoyée : "
+            "[GANSEKOU MARKETING] Réponse envoyée : "
             f"chat_id={chat_id}, "
-            f"message_id={telegram_result.get('result', {}).get('message_id')}"
+            f"success={assistant_sent}"
         )
-
+    
     except Exception as exc:
-        assistant_sent = False
-
         print(
-            "[GANSEKOU MARKETING] "
-            f"Échec envoi Telegram : "
+            "[GANSEKOU MARKETING] Échec envoi Telegram : "
             f"chat_id={chat_id}, "
             f"type={type(exc).__name__}, "
-            f"erreur={str(exc) or repr(exc)}"
+            f"erreur={repr(exc)}"
         )
-
-    try:
-        stored_payload = dict(update.payload or {})
-        stored_payload["assistant_reply"] = reply
-        stored_payload["assistant_sent"] = assistant_sent
-
-        update.payload = stored_payload
-        db.commit()
-
-    except Exception as exc:
-        db.rollback()
-
-        print(
-            "[GANSEKOU MARKETING] "
-            f"Erreur enregistrement réponse : {repr(exc)}"
-        )
-
+    
     return {
         "ok": True,
         "received": True,
         "assistant_sent": assistant_sent,
     }
-
 
 # ============================================================
 # LISTE DES PROSPECTS
