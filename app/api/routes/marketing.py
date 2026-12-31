@@ -33,6 +33,8 @@ from app.schemas.marketing import (
     MarketingActionCreate,
     MarketingActionOut,
     MarketingLeadOut,
+    MarketingLeadStatusUpdate,
+    MarketingTelegramUpdateOut,
 )
 
 from app.services.telegram_marketing_service import (
@@ -576,39 +578,54 @@ async def telegram_webhook(
     
     elif marketing_requires_human(user_message):
 
-        lead.status = "NEEDS_HUMAN"
-        db.commit()
+        
+        # Une demande déjà ouverte ou en cours ne doit pas
+        # générer une nouvelle notification à chaque message.
+        already_waiting = lead.status in {
+            "NEEDS_HUMAN",
+            "IN_PROGRESS",
+        }
 
-        admin_message = (
-            "🔔 NOUVELLE DEMANDE DE CONSEILLER - GANSEKOU\n\n"
-            f"Prospect : {lead.first_name or ''} "
-            f"{lead.last_name or ''}\n"
-            f"Username : @{lead.username or 'non renseigné'}\n"
-            f"Telegram ID : {lead.telegram_user_id}\n"
-            f"Chat ID : {lead.telegram_chat_id}\n\n"
-            f"Message reçu :\n{user_message}\n\n"
-            "Statut : NEEDS_HUMAN\n"
-            "Action : examiner la demande et contacter le prospect."
+        lead.status = (
+            "IN_PROGRESS"
+            if already_waiting and lead.status == "IN_PROGRESS"
+            else "NEEDS_HUMAN"
         )
 
-        try:
-            notification_result = (
-                await telegram_marketing_service
-                .notify_marketing_admins(admin_message)
+        db.commit()
+
+        if not already_waiting:
+
+            admin_message = (
+                "🔔 NOUVELLE DEMANDE DE CONSEILLER - GANSEKOU\n\n"
+                f"Prospect : {lead.first_name or ''} "
+                f"{lead.last_name or ''}\n"
+                f"Username : @{lead.username or 'non renseigné'}\n"
+                f"Telegram ID : {lead.telegram_user_id}\n"
+                f"Chat ID : {lead.telegram_chat_id}\n\n"
+                f"Message reçu :\n{user_message}\n\n"
+                "Statut : NEEDS_HUMAN\n"
+                "Action : examiner la demande et contacter le prospect."
             )
 
-            if not notification_result.get("ok"):
-                print(
-                    "[GANSEKOU MARKETING] "
-                    "Alerte administrateur non envoyée : "
-                    f"{notification_result}"
+            try:
+                notification_result = (
+                    await telegram_marketing_service
+                    .notify_marketing_admins(admin_message)
                 )
 
-        except Exception as exc:
-            print(
-                "[GANSEKOU MARKETING] "
-                f"Erreur notification administrateur : {exc}"
-            )
+                if not notification_result.get("ok"):
+                    print(
+                        "[GANSEKOU MARKETING] "
+                        "Alerte administrateur non envoyée : "
+                        f"{notification_result}"
+                    )
+
+            except Exception as exc:
+                print(
+                    "[GANSEKOU MARKETING] "
+                    f"Erreur notification administrateur : {exc}"
+                )
 
         if language == "en":
             reply = (
@@ -728,6 +745,98 @@ def list_marketing_leads(
         .limit(limit)
         .all()
     )
+
+
+
+# ============================================================
+# MODIFIER LE STATUT D'UNE DEMANDE HUMAINE
+# ============================================================
+
+@router.patch(
+    "/leads/{lead_id}/status",
+    response_model=MarketingLeadOut,
+)
+def update_marketing_lead_status(
+    lead_id: UUID,
+    data: MarketingLeadStatusUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+
+    require_marketing_admin(current_user)
+
+    lead = (
+        db.query(MarketingLead)
+        .filter(MarketingLead.id == lead_id)
+        .first()
+    )
+
+    if lead is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Prospect introuvable.",
+        )
+
+    if lead.status not in {
+        "NEEDS_HUMAN",
+        "IN_PROGRESS",
+        "RESOLVED",
+    }:
+        raise HTTPException(
+            status_code=409,
+            detail="Ce prospect ne possède aucune demande humaine.",
+        )
+
+    lead.status = data.status
+
+    db.commit()
+    db.refresh(lead)
+
+    return lead
+
+
+# ============================================================
+# HISTORIQUE DES MESSAGES D'UN PROSPECT
+# ============================================================
+
+@router.get(
+    "/leads/{lead_id}/messages",
+    response_model=list[MarketingTelegramUpdateOut],
+)
+def get_marketing_lead_messages(
+    lead_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+
+    require_marketing_admin(current_user)
+
+    lead = (
+        db.query(MarketingLead)
+        .filter(MarketingLead.id == lead_id)
+        .first()
+    )
+
+    if lead is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Prospect introuvable.",
+        )
+
+    messages = (
+        db.query(MarketingTelegramUpdate)
+        .filter(
+            MarketingTelegramUpdate.lead_id == lead.id,
+            MarketingTelegramUpdate.update_type == "MESSAGE",
+        )
+        .order_by(
+            MarketingTelegramUpdate.received_at.asc()
+        )
+        .all()
+    )
+
+    return messages
+
 
 
 # ============================================================
