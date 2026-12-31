@@ -213,6 +213,32 @@ def marketing_requires_human(message: str) -> bool:
         "activation premium",
         "problème d'activation",
         "probleme d'activation",
+        # Paiement et accès aux contenus
+        "j'ai payer",
+        "jai payer",
+        "j'ai payé",
+        "jai payé",
+        "j'ai paye",
+        "jai paye",
+        "j'ai payé l'abonnement",
+        "jai payer l'abonnement",
+        "abonnement mensuel mais",
+        "abonnement annuel mais",
+        "je n'ai pas accès",
+        "je nai pas accès",
+        "je n'ai pas acces",
+        "je nai pas acces",
+        "pas accès aux contenus",
+        "pas acces aux contenus",
+        "certains contenus premium",
+        "certains contenus",
+        "contenus premium non accessibles",
+        "contenu premium inaccessible",
+        "contenu premium bloqué",
+        "contenu premium bloque",
+        "accès refusé",
+        "acces refuse",
+        "premium ne fonctionne pas",
     ]
 
     return any(term in normalized for term in sensitive_terms)
@@ -495,13 +521,7 @@ async def telegram_webhook(
     # PREMIUM : COMMANDE OU DEMANDE NATURELLE
     # ------------------------------------------------------------
     
-    elif (
-        (
-            user_message.startswith("/premium")
-            or marketing_has_premium_intent(user_message)
-        )
-        and not marketing_requires_human(user_message)
-    ):
+    elif user_message.startswith("/premium"):
     
         lead.status = "INTERESTED_PREMIUM"
         db.commit()
@@ -649,6 +669,7 @@ async def telegram_webhook(
     # INTELLIGENCE COMMERCIALE
     # ------------------------------------------------------------
 
+    
     else:
 
         try:
@@ -663,7 +684,26 @@ async def telegram_webhook(
                 marketing_subscription_service.list_active_plans(db)
             )
 
-            if marketing_ai_service.is_configured():
+            if not marketing_ai_service.is_configured():
+                print(
+                    "[GANSEKOU MARKETING] "
+                    "IA non configurée : "
+                    "vérifier MARKETING_AI_ENABLED "
+                    "et MARKETING_AI_API_KEY."
+                )
+
+                if language == "en":
+                    reply = (
+                        "Our AI assistant is temporarily unavailable. "
+                        "Please try again shortly or contact our team."
+                    )
+                else:
+                    reply = (
+                        "Notre assistant IA est momentanément indisponible. "
+                        "Veuillez réessayer dans quelques instants."
+                    )
+
+            else:
 
                 reply = await marketing_ai_service.generate_reply(
                     user_message=user_message,
@@ -672,25 +712,23 @@ async def telegram_webhook(
                     subscription_plans=subscription_plans,
                 )
 
-            else:
-                if language == "en":
-                    reply = (
-                        "Thank you for your interest in GANSEKOU! 🎓\n\n"
-                        "Discover our resources with /catalog "
-                        "and our Premium plans with /premium."
-                    )
-                else:
-                    reply = (
-                        "Merci pour votre intérêt pour GANSEKOU ! 🎓\n\n"
-                        "Découvrez nos ressources avec /catalog "
-                        "et nos abonnements Premium avec /premium."
-                    )
+        except Exception as exc:
 
-        except Exception:
-            reply = (
-                "Une difficulté technique est survenue. "
-                "Veuillez réessayer dans quelques instants."
+            print(
+                "[GANSEKOU MARKETING] "
+                f"Erreur intelligence artificielle : {exc}"
             )
+
+            if language == "en":
+                reply = (
+                    "I am experiencing a temporary technical issue. "
+                    "Please try again shortly."
+                )
+            else:
+                reply = (
+                    "Je rencontre momentanément une difficulté technique. "
+                    "Veuillez réessayer dans quelques instants."
+                )
 
 
     
