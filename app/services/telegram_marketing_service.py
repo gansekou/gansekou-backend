@@ -42,6 +42,7 @@ class TelegramMarketingService:
             response.raise_for_status()
             return response.json()
 
+    
     async def send_message(
         self,
         chat_id: int | str,
@@ -67,13 +68,41 @@ class TelegramMarketingService:
         if reply_markup:
             payload["reply_markup"] = reply_markup
 
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            response = await client.post(
-                url,
-                json=payload,
-            )
-            response.raise_for_status()
-            return response.json()
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            try:
+                response = await client.post(
+                    url,
+                    json=payload,
+                )
+
+                response.raise_for_status()
+
+                result = response.json()
+
+                if not result.get("ok"):
+                    raise RuntimeError(
+                        f"Telegram API error: {result}"
+                    )
+
+                return result
+
+            except httpx.HTTPStatusError as exc:
+                raise RuntimeError(
+                    "Telegram HTTP error "
+                    f"{exc.response.status_code}: "
+                    f"{exc.response.text[:1000]}"
+                ) from exc
+
+            except httpx.TimeoutException as exc:
+                raise RuntimeError(
+                    "Telegram request timeout."
+                ) from exc
+
+            except httpx.RequestError as exc:
+                raise RuntimeError(
+                    f"Telegram network error: {str(exc) or repr(exc)}"
+                ) from exc
+
 
    
     async def notify_marketing_admins(
