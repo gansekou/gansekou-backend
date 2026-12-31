@@ -463,7 +463,7 @@ async def telegram_webhook(
     # ------------------------------------------------------------
     # PREMIUM : COMMANDE OU DEMANDE NATURELLE
     # ------------------------------------------------------------
-
+    
     elif (
         (
             user_message.startswith("/premium")
@@ -471,15 +471,15 @@ async def telegram_webhook(
         )
         and not marketing_requires_human(user_message)
     ):
-
+    
         lead.status = "INTERESTED_PREMIUM"
         db.commit()
-
+    
         reply = marketing_subscription_service.build_offers_message(
             db=db,
             language=language,
         )
-
+    
         reply_markup = (
             marketing_subscription_service.build_subscription_keyboard(
                 language=language,
