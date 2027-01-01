@@ -243,6 +243,71 @@ def marketing_requires_human(message: str) -> bool:
 
     return any(term in normalized for term in sensitive_terms)
 
+def marketing_accepts_human_handoff(
+    message: str,
+    previous_assistant_reply: str | None,
+) -> bool:
+    """
+    Reconnaît une acceptation courte uniquement si le dernier
+    message du bot proposait explicitement un conseiller.
+    """
+
+    if not isinstance(message, str):
+        return False
+
+    if not isinstance(previous_assistant_reply, str):
+        return False
+
+    normalized_reply = previous_assistant_reply.lower()
+    normalized_message = message.lower().strip()
+
+    handoff_phrases = [
+        "mettre en relation avec un conseiller",
+        "mettre en contact avec un conseiller",
+        "contacter un conseiller",
+        "transmettre votre demande à un conseiller",
+        "transmettre votre demande a un conseiller",
+        "parler avec un conseiller",
+        "parler à un conseiller",
+        "parler a un conseiller",
+        "human advisor",
+        "speak to an advisor",
+        "connect you with an advisor",
+    ]
+
+    assistant_offered_handoff = any(
+        phrase in normalized_reply
+        for phrase in handoff_phrases
+    )
+
+    if not assistant_offered_handoff:
+        return False
+
+    affirmative_answers = {
+        "oui",
+        "ouais",
+        "ok",
+        "okay",
+        "d'accord",
+        "d accord",
+        "bien sûr",
+        "bien sur",
+        "volontiers",
+        "avec plaisir",
+        "je veux",
+        "je suis d'accord",
+        "je suis d accord",
+        "yes",
+        "yeah",
+        "sure",
+        "of course",
+        "please",
+        "yes please",
+        "okay please",
+    }
+
+    return normalized_message.strip(" .,!؟") in affirmative_answers
+
 def marketing_has_premium_intent(message: str) -> bool:
     """
     Détecte les demandes d'informations concernant
@@ -465,6 +530,36 @@ async def telegram_webhook(
         }
 
     user_message = text.strip()
+
+    # ------------------------------------------------------------
+    # CONTEXTE DU DERNIER MESSAGE DU BOT
+    # ------------------------------------------------------------
+    
+    previous_update = (
+        db.query(MarketingTelegramUpdate)
+        .filter(
+            MarketingTelegramUpdate.lead_id == lead.id,
+            MarketingTelegramUpdate.id != update.id,
+            MarketingTelegramUpdate.update_type == "MESSAGE",
+        )
+        .order_by(
+            MarketingTelegramUpdate.received_at.desc()
+        )
+        .first()
+    )
+    
+    previous_assistant_reply = None
+    
+    if previous_update and isinstance(previous_update.payload, dict):
+        previous_assistant_reply = previous_update.payload.get(
+            "assistant_reply"
+        )
+    
+    accepted_human_handoff = marketing_accepts_human_handoff(
+        message=user_message,
+        previous_assistant_reply=previous_assistant_reply,
+    )
+    
     language = (
         "en"
         if (lead.language_code or "").lower().startswith("en")
@@ -596,7 +691,10 @@ async def telegram_webhook(
 
     
     
-    elif marketing_requires_human(user_message):
+    elif (
+        marketing_requires_human(user_message)
+        or accepted_human_handoff
+    ):
 
         
         # Une demande déjà ouverte ou en cours ne doit pas
@@ -623,7 +721,9 @@ async def telegram_webhook(
                 f"Username : @{lead.username or 'non renseigné'}\n"
                 f"Telegram ID : {lead.telegram_user_id}\n"
                 f"Chat ID : {lead.telegram_chat_id}\n\n"
-                f"Message reçu :\n{user_message}\n\n"
+                f"Demande du prospect :\n"
+                f"{previous_assistant_reply or user_message}\n\n"
+                f"Dernière réponse du prospect : {user_message}\n\n"
                 "Statut : NEEDS_HUMAN\n"
                 "Action : examiner la demande et contacter le prospect."
             )
@@ -815,6 +915,35 @@ async def telegram_webhook(
             f"chat_id={chat_id}, "
             f"type={type(exc).__name__}, "
             f"erreur={repr(exc)}"
+        )
+    
+    # ------------------------------------------------------------
+    # SAUVEGARDE DE LA RÉPONSE DU BOT POUR LA CONVERSATION
+    # ------------------------------------------------------------
+    
+    try:
+        current_payload = (
+            update.payload
+            if isinstance(update.payload, dict)
+            else {}
+        )
+    
+        updated_payload = dict(current_payload)
+    
+        updated_payload["assistant_reply"] = reply
+        updated_payload["assistant_sent"] = assistant_sent
+    
+        update.payload = updated_payload
+    
+        db.commit()
+    
+    except Exception as exc:
+        db.rollback()
+    
+        print(
+            "[GANSEKOU MARKETING] "
+            "Erreur sauvegarde réponse conversationnelle : "
+            f"{repr(exc)}"
         )
     
     return {
