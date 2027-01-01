@@ -198,8 +198,10 @@ def test_conversation_bac_c_puis_conseiller(telegram, llm):
     assert "TEST maths Tle C" in data and "TEST maths niveau inconnu" in data
     assert data.index("TEST maths Tle C") < data.index("TEST maths niveau inconnu")
     assert "'level_match': 'NIVEAU_NON_RENSEIGNE'" in data
-    for wrong in ["6e", "5e", "4e", "Tle D", "brouillon", "physique"]:
-        assert wrong not in data.split("'catalog':")[1]
+    # Titres entiers : les identifiants aléatoires contiennent « 4e », « 5e »…
+    for wrong in ["maths 6e", "maths 5e", "maths 4e", "maths Tle D",
+                  "brouillon", "physique Tle C"]:
+        assert f"TEST {wrong}" not in data
 
     p.says("Je préfère un conseiller.")
     assert p.status() == "NEEDS_HUMAN"
