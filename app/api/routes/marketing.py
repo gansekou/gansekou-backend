@@ -1,5 +1,7 @@
 import hmac
+import re
 
+from dataclasses import asdict
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -38,6 +40,7 @@ from app.schemas.marketing import (
 )
 
 from app.services.telegram_marketing_service import (
+    redact_bot_token,
     telegram_marketing_service,
 )
 
@@ -51,6 +54,18 @@ from app.services.marketing_ai_service import (
 
 from app.services.marketing_subscription_service import (
     marketing_subscription_service,
+)
+
+from app.services import marketing_notification_service as notifications
+
+from app.services.marketing_context_service import (
+    ProspectContext,
+    build_context,
+    normalize,
+)
+
+from app.services.marketing_knowledge_service import (
+    marketing_knowledge_service,
 )
 
 
@@ -241,7 +256,170 @@ def marketing_requires_human(message: str) -> bool:
         "premium ne fonctionne pas",
     ]
 
-    return any(term in normalized for term in sensitive_terms)
+    return (
+        any(term in normalized for term in sensitive_terms)
+        or marketing_asks_for_advisor(message)
+    )
+
+
+def marketing_asks_for_advisor(message: str) -> bool:
+    """« Je préfère un conseiller », « un conseiller svp »…"""
+
+    normalized = normalize(message)
+    advisor = r"(conseill?er|conseillere|advisor|adviser)"
+
+    # « Je ne veux pas de conseiller », « pas besoin d'un conseiller ».
+    refusal = (
+        r"\b(pas|sans|no|not|don't)\b\s+"
+        r"(?:(?:besoin|envie|de|d'|un|une|a|avec|parler|contacter|"
+        r"want|need|to|talk|an)\s*){0,4}"
+    )
+
+    if re.search(refusal + advisor, normalized):
+        return False
+
+    wish = (
+        r"(prefere|veux|voudrais|souhaite|aimerais|besoin|parler|contacter|"
+        r"joindre|relation|contact|passez|want|need|prefer|talk|speak)"
+    )
+
+    return bool(
+        re.search(rf"\b{wish}\b[^.!?]{{0,30}}\b{advisor}\b", normalized)
+        or re.fullmatch(
+            rf"\W*(un |an )?{advisor}\W*(svp|stp|please|s'il vous plait)?\W*",
+            normalized,
+        )
+    )
+
+def load_prospect_context(
+    db: Session,
+    lead: MarketingLead,
+    update: MarketingTelegramUpdate,
+    user_message: str,
+) -> ProspectContext:
+    """
+    Reprend le dernier contexte sauvegardé et y ajoute le message.
+    Sans sauvegarde (prospects antérieurs) : relecture de l'historique.
+    """
+
+    history = db.query(MarketingTelegramUpdate).filter(
+        MarketingTelegramUpdate.lead_id == lead.id,
+        MarketingTelegramUpdate.id != update.id,
+        MarketingTelegramUpdate.update_type == "MESSAGE",
+    )
+    newest_first = MarketingTelegramUpdate.received_at.desc()
+    subject_names = marketing_catalog_service.subject_names(db)
+
+    saved = (
+        history.filter(
+            MarketingTelegramUpdate.payload.has_key("prospect_context")
+        )
+        .order_by(newest_first)
+        .first()
+    )
+
+    if saved:
+        context = ProspectContext(**saved.payload["prospect_context"])
+    else:
+        messages = history.order_by(newest_first).limit(200).all()
+        context = build_context(
+            [item.message_text for item in reversed(messages)],
+            subject_names,
+        )
+
+    if not user_message.startswith("/"):
+        context.update(user_message, subject_names)
+
+    return context
+
+
+def build_catalog_reply(
+    db: Session,
+    context: ProspectContext,
+    language: str,
+) -> str:
+    """Réponse à /catalog, limitée à la classe du prospect si connue."""
+
+    items = (
+        marketing_catalog_service.search_for_prospect(
+            db=db,
+            context=context,
+            message="",
+            language=language,
+            limit=10,
+        )
+        if context.level or context.subjects
+        else marketing_catalog_service.list_catalog(
+            db=db,
+            language=language,
+            limit=10,
+        )
+    )
+    english = language == "en"
+    profile = context.summary()
+
+    if not items:
+        if profile:
+            return (
+                f"I found no resource for {profile} in the catalog. "
+                "Would you like me to connect you with an advisor to check?"
+                if english
+                else f"Je ne trouve aucune ressource pour {profile} dans le "
+                "catalogue. Souhaitez-vous que je vous mette en relation "
+                "avec un conseiller pour vérifier ?"
+            )
+
+        return (
+            "Le catalogue ne contient actuellement aucun contenu public "
+            "à présenter. Vous pouvez nous préciser ce que vous recherchez."
+        )
+
+    lines = [
+        "📚 Catalogue GANSEKOU" + (f" : {profile}" if profile else ""),
+        "",
+    ]
+    unknown = [
+        item for item in items
+        if item.get("level_match") == "NIVEAU_NON_RENSEIGNE"
+    ]
+    known = [item for item in items if item not in unknown]
+
+    def add(item):
+        price = item.get("price_xaf")
+        lines.append(f"• {item.get('title') or 'Titre non disponible'}")
+        lines.append(f"  Type : {item.get('content_type') or 'CONTENU'}")
+
+        if price is not None and price > 0:
+            lines.append(f"  Prix : {price} FCFA")
+
+        if item.get("is_premium"):
+            lines.append("  Accès : Premium")
+
+        lines.append("")
+
+    for item in known:
+        add(item)
+
+    if unknown:
+        if not known:
+            lines.extend([
+                f"Aucune ressource n'est confirmée pour "
+                f"{context.level_label}.",
+                "",
+            ])
+
+        lines.extend([
+            "Niveau non renseigné (à vérifier avant de vous y fier) :",
+            "",
+        ])
+
+        for item in unknown:
+            add(item)
+
+    lines.append("Quel contenu souhaitez-vous découvrir ?")
+
+    return "\n".join(lines)
+
 
 def marketing_accepts_human_handoff(
     message: str,
@@ -278,6 +456,12 @@ def marketing_accepts_human_handoff(
     assistant_offered_handoff = any(
         phrase in normalized_reply
         for phrase in handoff_phrases
+    ) or bool(
+        # Toute question proposant un conseiller.
+        re.search(
+            r"(conseiller|advisor)[^.!?]*\?|\b(mette en relation)\b[^?]*\?",
+            normalized_reply,
+        )
     )
 
     if not assistant_offered_handoff:
@@ -566,6 +750,22 @@ async def telegram_webhook(
         else "fr"
     )
 
+    # ------------------------------------------------------------
+    # CONTEXTE DU PROSPECT (reconstruit depuis la base)
+    # ------------------------------------------------------------
+
+    context = load_prospect_context(db, lead, update, user_message)
+
+    update.payload = {**update.payload, "prospect_context": asdict(context)}
+    db.commit()
+
+    # Notification restée en échec : nouvel essai à ce message.
+    if (
+        lead.status == "NEEDS_HUMAN"
+        and notifications.latest_request(db, lead) is not None
+    ):
+        await notifications.deliver(db, lead)
+
     
     # ------------------------------------------------------------
     # COMMANDES TELEGRAM ET TRAITEMENT DES MESSAGES
@@ -620,44 +820,7 @@ async def telegram_webhook(
     elif user_message.startswith("/catalog"):
 
         try:
-            catalog_items = marketing_catalog_service.list_catalog(
-                db=db,
-                language=language,
-                limit=10,
-            )
-
-            if not catalog_items:
-                reply = (
-                    "Le catalogue ne contient actuellement aucun "
-                    "contenu public à présenter. "
-                    "Vous pouvez nous préciser ce que vous recherchez."
-                )
-            else:
-                lines = ["📚 Catalogue GANSEKOU\n"]
-
-                for item in catalog_items:
-                    title = item.get("title") or "Titre non disponible"
-                    content_type = item.get("content_type") or "CONTENU"
-                    price = item.get("price_xaf")
-                    premium = item.get("is_premium")
-
-                    lines.append(f"• {title}")
-                    lines.append(f"  Type : {content_type}")
-
-                    if price is not None and price > 0:
-                        lines.append(f"  Prix : {price} FCFA")
-                    elif price == 0:
-                        lines.append("  Prix : non renseigné comme payant")
-
-                    if premium:
-                        lines.append("  Accès : Premium")
-
-                    lines.append("")
-
-                lines.append(
-                    "Quel contenu souhaitez-vous découvrir ?"
-                )
-                reply = "\n".join(lines)
+            reply = build_catalog_reply(db, context, language)
 
         except Exception:
             reply = (
@@ -691,79 +854,96 @@ async def telegram_webhook(
             else "NEEDS_HUMAN"
         )
 
-        db.commit()
-
-        admin_notification_sent = already_waiting
-
-        should_notify_admins = (
-            not already_waiting or accepted_human_handoff
+        request_update = (
+            notifications.latest_request(db, lead)
+            if already_waiting
+            else None
         )
 
-        if should_notify_admins:
+        # Nouvelle demande, ou acceptation explicite alors qu'aucune
+        # notification n'a jamais été enregistrée.
+        if request_update is None and (
+            not already_waiting or accepted_human_handoff
+        ):
+            profile = context.summary() or "non renseigné"
             admin_message = (
-                "🔔 NOUVELLE DEMANDE DE CONSEILLER - GANSEKOU\\n\\n"
+                "🔔 NOUVELLE DEMANDE DE CONSEILLER - GANSEKOU\n\n"
                 f"Prospect : {lead.first_name or ''} "
-                f"{lead.last_name or ''}\\n"
-                f"Username : @{lead.username or 'non renseigné'}\\n"
-                f"Telegram ID : {lead.telegram_user_id}\\n"
-                f"Chat ID : {lead.telegram_chat_id}\\n\\n"
-                f"Message du prospect : {user_message}\\n\\n"
-                "Statut : NEEDS_HUMAN\\n"
+                f"{lead.last_name or ''}\n"
+                f"Username : @{lead.username or 'non renseigné'}\n"
+                f"Telegram ID : {lead.telegram_user_id}\n"
+                f"Chat ID : {lead.telegram_chat_id}\n"
+                f"Profil : {profile}\n\n"
+                f"Message du prospect : {user_message}\n\n"
+                "Statut : NEEDS_HUMAN\n"
                 "Action : examiner la demande et contacter le prospect."
             )
+            notifications.open_request(update, admin_message)
+            request_update = update
 
-            try:
-                notification_result = (
-                    await telegram_marketing_service.notify_marketing_admins(
-                        admin_message
-                    )
-                )
+        # Statut et notification à envoyer : même transaction.
+        db.commit()
 
-                admin_notification_sent = bool(
-                    notification_result.get("ok")
-                )
+        if request_update is None:
+            # Demande ancienne, sans preuve d'envoi : ne rien affirmer.
+            admin_notification_sent = None
+        elif request_update is update:
+            admin_notification_sent = await notifications.deliver(db, lead)
+        else:
+            # Déjà retentée plus haut si elle avait échoué.
+            admin_notification_sent = notifications.delivered(request_update)
 
-                print(
-                    "[GANSEKOU MARKETING] "
-                    "Résultat notification administrateurs : "
-                    f"{notification_result}"
-                )
+            if lead.status == "IN_PROGRESS":
+                admin_notification_sent = admin_notification_sent or None
 
-            except Exception as exc:
-                admin_notification_sent = False
-                print(
-                    "[GANSEKOU MARKETING] "
-                    "ÉCHEC notification administrateurs : "
-                    f"{type(exc).__name__}: {repr(exc)}"
-                )
+        subject = f" ({context.summary()})" if context.summary() else ""
+
+        retrying = (
+            admin_notification_sent is False
+            and notifications.will_retry(request_update)
+        )
 
         if language == "en":
             if admin_notification_sent:
                 reply = (
-                    "Thank you! Your request has been recorded for "
-                    "GANSEKOU's team. An advisor can review it and "
-                    "check the availability of the requested resources."
+                    f"Thank you! Your request{subject} has been sent to "
+                    "GANSEKOU's team. An advisor can review it."
+                )
+            elif admin_notification_sent is None:
+                reply = (
+                    f"Your request{subject} is already recorded for "
+                    "GANSEKOU's team."
                 )
             else:
                 reply = (
-                    "Your request has been recorded, but our team "
-                    "could not be notified automatically. Please try "
-                    "again later or contact GANSEKOU directly."
+                    f"Your request{subject} has been recorded, but I could "
+                    "not confirm that our team was notified. "
+                    + (
+                        "It will be sent again automatically."
+                        if retrying
+                        else "Please contact GANSEKOU directly."
+                    )
                 )
         else:
             if admin_notification_sent:
                 reply = (
-                    "Merci ! Votre demande concernant les annales "
-                    "de mathématiques du Bac C a été enregistrée pour "
-                    "l'équipe GANSEKOU. Un conseiller pourra vérifier "
-                    "leur disponibilité et vous orienter."
+                    f"Merci ! Votre demande{subject} a été transmise à "
+                    "l'équipe GANSEKOU. Un conseiller pourra l'examiner."
+                )
+            elif admin_notification_sent is None:
+                reply = (
+                    f"Votre demande{subject} est déjà enregistrée pour "
+                    "l'équipe GANSEKOU."
                 )
             else:
                 reply = (
-                    "Votre demande a été enregistrée, mais notre équipe "
-                    "n'a pas pu être notifiée automatiquement. "
-                    "Veuillez réessayer ultérieurement ou contacter "
-                    "directement GANSEKOU."
+                    f"Votre demande{subject} a été enregistrée, mais je ne "
+                    "peux pas confirmer que notre équipe a été notifiée. "
+                    + (
+                        "Elle sera renvoyée automatiquement."
+                        if retrying
+                        else "Veuillez contacter directement GANSEKOU."
+                    )
                 )
 
 
@@ -774,16 +954,15 @@ async def telegram_webhook(
     else:
 
         try:
-            catalog_items = marketing_catalog_service.search_catalog(
+            catalog_items = marketing_catalog_service.search_for_prospect(
                 db=db,
-                search_term=user_message,
+                context=context,
+                message=user_message,
                 language=language,
                 limit=10,
             )
 
-            subscription_plans = (
-                marketing_subscription_service.list_active_plans(db)
-            )
+            subscription_plans = marketing_knowledge_service.offers(db)
 
             # ------------------------------------------------
             # MÉMOIRE CONVERSATIONNELLE DU PROSPECT
@@ -868,6 +1047,10 @@ async def telegram_webhook(
                     language=language,
                     subscription_plans=subscription_plans,
                     conversation_history=conversation_history,
+                    prospect_context=context.as_dict(),
+                    knowledge=marketing_knowledge_service.build(
+                        db, context, language
+                    ),
                 )
         except Exception as exc:
 
@@ -923,6 +1106,9 @@ async def telegram_webhook(
     # ------------------------------------------------------------
     
     try:
+        # Relu sous verrou : la file d'attente peut écrire dans ce payload.
+        db.refresh(update, with_for_update=True)
+
         current_payload = (
             update.payload
             if isinstance(update.payload, dict)
@@ -1224,26 +1410,19 @@ async def approve_marketing_action(
             action.target_chat_id,
             action.message_text,
         )
-        
+
         result_data = telegram_result.get("result", {})
-        message_id = result_data.get("message_id")
-        
+
         action.status = "SENT"
-        action.provider_message_id = (
-            str(message_id) if message_id is not None else None
-        )
+        action.provider_message_id = result_data.get("message_id")
         action.sent_at = datetime.now(timezone.utc)
         action.error_message = None
 
-        action.sent_at = datetime.now(timezone.utc)
-
-        action.error_message = None
-
-    except HTTPException as exc:
+    except Exception as exc:
 
         action.status = "FAILED"
 
-        action.error_message = str(exc.detail)
+        action.error_message = redact_bot_token(str(exc))[:1000]
 
     db.commit()
 

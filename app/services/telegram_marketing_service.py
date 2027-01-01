@@ -1,8 +1,67 @@
 
+import asyncio
+import logging
 import re
+
 import httpx
 
 from app.core.config import settings
+
+
+logger = logging.getLogger("uvicorn.error")
+
+MAX_ATTEMPTS = 3
+BACKOFF_SECONDS = (1.0, 2.0)
+MAX_RETRY_AFTER_SECONDS = 10
+SEND_TIMEOUT = httpx.Timeout(30.0, connect=5.0)
+
+# Erreurs levées avant que la requête ne parte : un nouvel essai
+# ne peut pas créer de doublon.
+NOT_SENT_ERRORS = (
+    httpx.ConnectError,
+    httpx.ConnectTimeout,
+    httpx.PoolTimeout,
+)
+
+_BOT_TOKEN_IN_URL = re.compile(r"/bot[^/\s\"']+")
+
+
+def redact_bot_token(value: str) -> str:
+    return _BOT_TOKEN_IN_URL.sub("/bot<masqué>", value)
+
+
+class _RedactBotToken(logging.Filter):
+    """httpx journalise l'URL complète, qui contient le jeton du bot."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+
+        if "/bot" in message:
+            record.msg = redact_bot_token(message)
+            record.args = None
+
+        return True
+
+
+logging.getLogger("httpx").addFilter(_RedactBotToken())
+
+
+class TelegramSendError(RuntimeError):
+    """
+    delivery_uncertain : la requête est partie et Telegram a peut-être
+    livré le message. Le renvoyer automatiquement risque un doublon.
+    """
+
+    def __init__(self, message: str, delivery_uncertain: bool = False):
+        super().__init__(message)
+        self.delivery_uncertain = delivery_uncertain
+
+
+def _retry_after(response: httpx.Response) -> float:
+    try:
+        return float(response.json()["parameters"]["retry_after"])
+    except (ValueError, KeyError, TypeError):
+        return 1.0
 
 
 def format_telegram_text(text: str) -> str:
@@ -121,8 +180,15 @@ class TelegramMarketingService:
         }
 
         async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.post(url, json=payload)
-            response.raise_for_status()
+            try:
+                response = await client.post(url, json=payload)
+                response.raise_for_status()
+            except httpx.HTTPError as exc:
+                # "from None" : la cause contient l'URL avec le jeton.
+                raise RuntimeError(
+                    "Telegram webhook registration failed: "
+                    f"{redact_bot_token(str(exc))}"
+                ) from None
 
             result = response.json()
 
@@ -165,50 +231,80 @@ class TelegramMarketingService:
         if reply_markup:
             payload["reply_markup"] = reply_markup
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            try:
-                response = await client.post(url, json=payload)
-                response.raise_for_status()
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            delay = None
 
+            try:
+                async with httpx.AsyncClient(timeout=SEND_TIMEOUT) as client:
+                    response = await client.post(url, json=payload)
+
+                response.raise_for_status()
                 result = response.json()
 
                 if not result.get("ok"):
-                    raise RuntimeError(
-                        f"Telegram API error: {result}"
-                    )
+                    raise TelegramSendError(f"Telegram API error: {result}")
 
                 return result
 
             except httpx.HTTPStatusError as exc:
-                raise RuntimeError(
-                    f"Telegram HTTP {exc.response.status_code}: "
-                    f"{exc.response.text[:1000]}"
-                ) from exc
+                status_code = exc.response.status_code
+                error = TelegramSendError(
+                    f"Telegram HTTP {status_code}: "
+                    f"{exc.response.text[:1000]}",
+                    delivery_uncertain=status_code >= 500,
+                )
 
-            except httpx.TimeoutException as exc:
-                raise RuntimeError(
-                    "Délai dépassé pendant l'envoi du message Telegram."
-                ) from exc
+                if status_code == 429:
+                    wait = _retry_after(exc.response)
 
-            except httpx.RequestError as exc:
-                raise RuntimeError(
-                    f"Erreur réseau Telegram : {repr(exc)}"
-                ) from exc
+                    if wait <= MAX_RETRY_AFTER_SECONDS:
+                        delay = max(wait, BACKOFF_SECONDS[0])
 
-    async def notify_marketing_admins(
-        self,
-        text: str,
-    ) -> dict:
+            except NOT_SENT_ERRORS as exc:
+                error = TelegramSendError(
+                    f"Erreur réseau Telegram : {type(exc).__name__}"
+                )
 
+                if attempt < MAX_ATTEMPTS:
+                    delay = BACKOFF_SECONDS[attempt - 1]
+
+            except (httpx.RequestError, ValueError) as exc:
+                error = TelegramSendError(
+                    "Livraison Telegram incertaine : "
+                    f"{type(exc).__name__}",
+                    delivery_uncertain=True,
+                )
+
+            logger.warning(
+                "[GANSEKOU MARKETING] Envoi Telegram, essai %s/%s échoué : "
+                "chat_id=%s, %s",
+                attempt, MAX_ATTEMPTS, chat_id, error,
+            )
+
+            if delay is None or attempt == MAX_ATTEMPTS:
+                raise error from None
+
+            await asyncio.sleep(delay)
+
+    def admin_chat_ids(self) -> list[str]:
         raw_chat_ids = (
             settings.MARKETING_ADMIN_TELEGRAM_CHAT_IDS or ""
         )
 
-        chat_ids = [
+        return [
             value.strip()
             for value in raw_chat_ids.split(",")
             if value.strip()
         ]
+
+    async def notify_marketing_admins(
+        self,
+        text: str,
+        chat_ids: list[str] | None = None,
+    ) -> dict:
+
+        if chat_ids is None:
+            chat_ids = self.admin_chat_ids()
 
         if not chat_ids:
             return {
@@ -235,7 +331,8 @@ class TelegramMarketingService:
                 results.append({
                     "chat_id": chat_id,
                     "sent": False,
-                    "error": repr(exc),
+                    "uncertain": getattr(exc, "delivery_uncertain", False),
+                    "error": redact_bot_token(repr(exc)),
                 })
 
         return {

@@ -1,4 +1,5 @@
 
+import re
 from uuid import UUID
 
 from sqlalchemy import or_
@@ -6,6 +7,14 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.models.content import Content
 from app.models.content_translation import ContentTranslation
+from app.models.level import Level
+from app.models.subject import Subject
+from app.services.marketing_context_service import (
+    ProspectContext,
+    SUBJECT_ALIASES,
+    normalize,
+    parse_school_class,
+)
 
 
 # Ces types correspondent aux types exposés par le catalogue public
@@ -212,6 +221,206 @@ class MarketingCatalogService:
                 language,
             )
             for item in contents
+        ]
+
+    @staticmethod
+    def subject_names(db: Session) -> tuple[str, ...]:
+        return tuple(sorted({row[0] for row in db.query(Subject.name_fr)}))
+
+    @staticmethod
+    def _level_match(content: Content, context: ProspectContext) -> str | None:
+        """
+        CONFIRME : le catalogue rattache le contenu à la classe visée.
+        NIVEAU_NON_RENSEIGNE : rien n'indique sa classe.
+        None : le contenu vise une autre classe ou une autre série.
+        """
+
+        def fits(level, series) -> bool:
+            return level == context.level and not (
+                series and context.series and series != context.series
+            )
+
+        # « AUCUN » n'est pas une classe : il est ignoré par le parseur.
+        classes = [
+            (level, series)
+            for _, level, series in (
+                parse_school_class(item.name_fr) for item in content.levels
+            )
+            if level
+        ]
+
+        if classes:
+            if any(fits(*item) for item in classes):
+                return "CONFIRME"
+            return None
+
+        specialties = {
+            item.name_fr.split()[0].upper()
+            for item in content.specialties
+            if item.name_fr.upper() in {"C", "D", "TI", "A4 ALL", "A4 ESP"}
+        }
+
+        if context.series and specialties and context.series not in specialties:
+            return None
+
+        # Sans classe enregistrée, un titre « Maths 6e » reste un indice.
+        for translation in content.translations:
+            _, level, series = parse_school_class(translation.title)
+            if level and not fits(level, series):
+                return None
+
+        return "NIVEAU_NON_RENSEIGNE"
+
+    @staticmethod
+    def _matching_contents(db: Session, context: ProspectContext) -> list:
+        """
+        Couples (contenu, correspondance) des matières et de la classe du
+        prospect, ressources confirmées en premier.
+        """
+
+        query = MarketingCatalogService._base_query(db).options(
+            selectinload(Content.levels).joinedload(Level.cycle),
+            selectinload(Content.specialties),
+        )
+
+        if context.subjects:
+            wanted = [
+                normalize(SUBJECT_ALIASES.get(name, name))
+                for name in context.subjects
+            ]
+            subject_ids = [
+                subject.id
+                for subject in db.query(Subject)
+                if any(
+                    re.fullmatch(pattern, normalize(subject.name_fr))
+                    for pattern in wanted
+                )
+            ]
+            query = query.filter(Content.subject_id.in_(subject_ids))
+
+        # ponytail: filtrage en mémoire ; passer en SQL si le catalogue
+        # dépasse quelques milliers de contenus.
+        contents = query.order_by(
+            Content.published_at.desc().nullslast(),
+            Content.created_at.desc(),
+        ).all()
+
+        matches = []
+
+        for content in contents:
+            match = (
+                MarketingCatalogService._level_match(content, context)
+                if context.level
+                else "NIVEAU_NON_DEMANDE"
+            )
+
+            if match:
+                matches.append((content, match))
+
+        # Confirmés d'abord, puis le type et le format demandés.
+        matches.sort(
+            key=lambda pair: (
+                pair[1] != "CONFIRME",
+                bool(context.needs)
+                and pair[0].content_type not in context.needs,
+                bool(context.formats)
+                and pair[0].content_format not in context.formats,
+            )
+        )
+
+        return matches
+
+    @staticmethod
+    def availability(
+        db: Session,
+        context: ProspectContext,
+        language: str = "fr",
+    ) -> dict:
+        """
+        Nombre de ressources par matière et par type pour la classe du
+        prospect, toutes matières confondues.
+        """
+
+        whole_class = ProspectContext(
+            level=context.level, series=context.series
+        )
+        result: dict = {"CONFIRME": {}, "NIVEAU_NON_RENSEIGNE": {}}
+
+        for content, match in MarketingCatalogService._matching_contents(
+            db, whole_class
+        ):
+            if not content.subject:
+                continue
+
+            name = (
+                content.subject.name_en
+                if language == "en"
+                else content.subject.name_fr
+            )
+            counts = result[match].setdefault(name, {})
+            counts[content.content_type] = (
+                counts.get(content.content_type, 0) + 1
+            )
+
+        return result
+
+    @staticmethod
+    def search_for_prospect(
+        db: Session,
+        context: ProspectContext,
+        message: str,
+        language: str = "fr",
+        limit: int = 10,
+    ) -> list[dict]:
+        """
+        Recherche guidée par tout ce que le prospect a déjà dit.
+        Sans classe ni matière connue : recherche textuelle habituelle.
+        """
+
+        if not context.level and not context.subjects:
+            return MarketingCatalogService.search_catalog(
+                db=db,
+                search_term=message,
+                language=language,
+                limit=limit,
+            )
+
+        matches = MarketingCatalogService._matching_contents(db, context)
+
+        return [
+            {
+                **MarketingCatalogService._serialize_content(item, language),
+                "levels": [level.name_fr for level in item.levels],
+                "cycles": sorted({
+                    level.cycle.name_fr
+                    for level in item.levels
+                    if level.cycle and level.cycle.name_fr != "AUCUN"
+                }),
+                "specialties": [
+                    specialty.name_fr for specialty in item.specialties
+                ],
+                "available_offline": bool(item.is_available_offline),
+                "related": [
+                    {
+                        "relation": relation.relation_type,
+                        "title": MarketingCatalogService._serialize_content(
+                            relation.child_content, language
+                        )["title"],
+                    }
+                    for relation in item.child_relations
+                    if relation.child_content.status == "APPROVED"
+                    and relation.child_content.content_type
+                    in PUBLIC_CONTENT_TYPES
+                    and (
+                        not context.level
+                        or MarketingCatalogService._level_match(
+                            relation.child_content, context
+                        )
+                    )
+                ],
+                "level_match": match,
+            }
+            for item, match in matches[:limit]
         ]
 
     @staticmethod
