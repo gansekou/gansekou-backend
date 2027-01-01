@@ -123,27 +123,26 @@ le contexte sont les seules données vérifiées sur GANSEKOU.
         )
 
     
-async def generate_reply(
-    self,
-    user_message: str,
-    catalog_items: list[dict] | None = None,
-    language: str = "fr",
-    subscription_plans: list[dict] | None = None,
-    conversation_history: list[dict] | None = None,
-) -> str:
+    async def generate_reply(
+        self,
+        user_message: str,
+        catalog_items: list[dict] | None = None,
+        language: str = "fr",
+        subscription_plans: list[dict] | None = None,
+        conversation_history: list[dict] | None = None,
+    ) -> str:
 
-    if not self.is_configured():
-        raise HTTPException(
-            status_code=503,
-            detail="L'intelligence artificielle Marketing n'est pas configurée.",
-        )
+        if not self.is_configured():
+            raise HTTPException(
+                status_code=503,
+                detail="L'intelligence artificielle Marketing n'est pas configurée.",
+            )
 
-    if not isinstance(user_message, str):
-        raise HTTPException(
-            status_code=400,
-            detail="Message utilisateur invalide.",
-        )
-
+        if not isinstance(user_message, str):
+            raise HTTPException(
+                status_code=400,
+                detail="Message utilisateur invalide.",
+            )
     user_message = user_message.strip()
 
     if not user_message:
@@ -253,7 +252,6 @@ async def generate_reply(
             status_code=502,
             detail="Erreur du fournisseur IA Marketing.",
         ) from exc
-
 
 
 marketing_ai_service = MarketingAIService()
