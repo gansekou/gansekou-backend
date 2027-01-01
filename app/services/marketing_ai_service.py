@@ -122,103 +122,138 @@ le contexte sont les seules données vérifiées sur GANSEKOU.
             and self.client
         )
 
-    async def generate_reply(
-        self,
-        user_message: str,
-        catalog_items: list[dict] | None = None,
-        language: str = "fr",
-        subscription_plans: list[dict] | None = None,
-    ) -> str:
+    
+async def generate_reply(
+    self,
+    user_message: str,
+    catalog_items: list[dict] | None = None,
+    language: str = "fr",
+    subscription_plans: list[dict] | None = None,
+    conversation_history: list[dict] | None = None,
+) -> str:
 
-        if not self.is_configured():
-            raise HTTPException(
-                status_code=503,
-                detail="L'intelligence artificielle Marketing n'est pas configurée.",
-            )
+    if not self.is_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="L'intelligence artificielle Marketing n'est pas configurée.",
+        )
 
-        if not isinstance(user_message, str):
-            raise HTTPException(
-                status_code=400,
-                detail="Message utilisateur invalide.",
-            )
+    if not isinstance(user_message, str):
+        raise HTTPException(
+            status_code=400,
+            detail="Message utilisateur invalide.",
+        )
 
-        user_message = user_message.strip()
+    user_message = user_message.strip()
 
-        if not user_message:
-            raise HTTPException(
-                status_code=400,
-                detail="Le message est vide.",
-            )
+    if not user_message:
+        raise HTTPException(
+            status_code=400,
+            detail="Le message est vide.",
+        )
 
-        if len(user_message) > self.MAX_MESSAGE_LENGTH:
-            raise HTTPException(
-                status_code=400,
-                detail="Le message est trop long.",
-            )
+    if len(user_message) > self.MAX_MESSAGE_LENGTH:
+        raise HTTPException(
+            status_code=400,
+            detail="Le message est trop long.",
+        )
 
-        safe_catalog = (catalog_items or [])[:self.MAX_CATALOG_ITEMS]
+    safe_catalog = (catalog_items or [])[:self.MAX_CATALOG_ITEMS]
 
-        context = {
-            "language": language,
-            "catalog": safe_catalog,
-            "subscription_plans": subscription_plans or [],
-            "prospect_message": user_message,
-        }
+    context = {
+        "language": language,
+        "catalog": safe_catalog,
+        "subscription_plans": subscription_plans or [],
+    }
 
-        try:
-            response = await self.client.chat.completions.create(
-                model=settings.MARKETING_AI_MODEL,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": self.SYSTEM_PROMPT,
-                    },
-                    {
-                        "role": "user",
-                        "content": (
-                            "Voici les données vérifiées à utiliser "
-                            "pour répondre au prospect.\n\n"
-                            f"{context}"
-                        ),
-                    },
-                ],
-                temperature=0.3,
-                max_tokens=450,
-            )
+    # Historique : uniquement les derniers échanges valides.
+    safe_history = []
 
-            answer = response.choices[0].message.content
+    for item in (conversation_history or [])[-6:]:
+        if not isinstance(item, dict):
+            continue
 
-            if not answer or not answer.strip():
-                raise HTTPException(
-                    status_code=502,
-                    detail="Le service IA Marketing a retourné une réponse vide.",
-                )
+        role = item.get("role")
+        content = item.get("content")
 
-            return answer.strip()
+        if role not in {"user", "assistant"}:
+            continue
 
-        except AuthenticationError as exc:
-            raise HTTPException(
-                status_code=503,
-                detail="La clé API du service IA Marketing est invalide.",
-            ) from exc
+        if not isinstance(content, str) or not content.strip():
+            continue
 
-        except RateLimitError as exc:
-            raise HTTPException(
-                status_code=503,
-                detail="Le quota du service IA Marketing est temporairement dépassé.",
-            ) from exc
+        safe_history.append({
+            "role": role,
+            "content": content.strip()[:2000],
+        })
 
-        except APIConnectionError as exc:
-            raise HTTPException(
-                status_code=503,
-                detail="Le service IA Marketing est momentanément inaccessible.",
-            ) from exc
+    messages = [
+        {
+            "role": "system",
+            "content": self.SYSTEM_PROMPT,
+        },
+        {
+            "role": "system",
+            "content": (
+                "Données GANSEKOU vérifiées :\n"
+                f"{context}\n\n"
+                "Règle importante : réponds en priorité au dernier "
+                "message du prospect. L'historique sert uniquement "
+                "à comprendre le contexte. Ne réintroduis pas un "
+                "ancien sujet sans rapport avec la demande actuelle."
+            ),
+        },
+    ]
 
-        except APIError as exc:
+    messages.extend(safe_history)
+
+    messages.append({
+        "role": "user",
+        "content": user_message,
+    })
+
+    try:
+        response = await self.client.chat.completions.create(
+            model=settings.MARKETING_AI_MODEL,
+            messages=messages,
+            temperature=0.3,
+            max_tokens=450,
+        )
+
+        answer = response.choices[0].message.content
+
+        if not answer or not answer.strip():
             raise HTTPException(
                 status_code=502,
-                detail="Erreur du fournisseur IA Marketing.",
-            ) from exc
+                detail="Le service IA Marketing a retourné une réponse vide.",
+            )
+
+        return answer.strip()
+
+    except AuthenticationError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="La clé API du service IA Marketing est invalide.",
+        ) from exc
+
+    except RateLimitError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Le quota du service IA Marketing est temporairement dépassé.",
+        ) from exc
+
+    except APIConnectionError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Le service IA Marketing est momentanément inaccessible.",
+        ) from exc
+
+    except APIError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Erreur du fournisseur IA Marketing.",
+        ) from exc
+
 
 
 marketing_ai_service = MarketingAIService()
