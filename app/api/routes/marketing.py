@@ -532,7 +532,7 @@ async def telegram_webhook(
     user_message = text.strip()
 
     # ------------------------------------------------------------
-    # CONTEXTE DU DERNIER MESSAGE DU BOT
+    # DÉTECTION D'ACCEPTATION D'UN TRANSFERT HUMAIN
     # ------------------------------------------------------------
     
     previous_update = (
@@ -591,25 +591,6 @@ async def telegram_webhook(
                 "Je peux vous aider à découvrir nos livres, cours, "
                 "exercices et sujets disponibles.\n\n"
                 "Que recherchez-vous aujourd'hui ?"
-            )
-
-    elif user_message.startswith("/help"):
-
-        if language == "en":
-            reply = (
-                "Welcome to GANSEKOU support. 🎓\n\n"
-                "You can ask me about our books, courses, "
-                "exercises and exam papers.\n\n"
-                "For payment, subscription or account issues, "
-                "please request a human advisor."
-            )
-        else:
-            reply = (
-                "Bienvenue dans l'assistance GANSEKOU. 🎓\n\n"
-                "Vous pouvez me demander des informations sur nos "
-                "livres, cours, exercices et sujets.\n\n"
-                "Pour une question concernant un paiement, un "
-                "abonnement ou votre compte, demandez un conseiller."
             )
 
     # ------------------------------------------------------------
@@ -712,60 +693,80 @@ async def telegram_webhook(
 
         db.commit()
 
-        if not already_waiting:
+        admin_notification_sent = already_waiting
 
+        should_notify_admins = (
+            not already_waiting or accepted_human_handoff
+        )
+
+        if should_notify_admins:
             admin_message = (
-                "🔔 NOUVELLE DEMANDE DE CONSEILLER - GANSEKOU\n\n"
+                "🔔 NOUVELLE DEMANDE DE CONSEILLER - GANSEKOU\\n\\n"
                 f"Prospect : {lead.first_name or ''} "
-                f"{lead.last_name or ''}\n"
-                f"Username : @{lead.username or 'non renseigné'}\n"
-                f"Telegram ID : {lead.telegram_user_id}\n"
-                f"Chat ID : {lead.telegram_chat_id}\n\n"
-                f"Demande du prospect :\n"
-                f"{previous_assistant_reply or user_message}\n\n"
-                f"Dernière réponse du prospect : {user_message}\n\n"
-                "Statut : NEEDS_HUMAN\n"
+                f"{lead.last_name or ''}\\n"
+                f"Username : @{lead.username or 'non renseigné'}\\n"
+                f"Telegram ID : {lead.telegram_user_id}\\n"
+                f"Chat ID : {lead.telegram_chat_id}\\n\\n"
+                f"Message du prospect : {user_message}\\n\\n"
+                "Statut : NEEDS_HUMAN\\n"
                 "Action : examiner la demande et contacter le prospect."
             )
 
             try:
                 notification_result = (
-                    await telegram_marketing_service
-                    .notify_marketing_admins(admin_message)
+                    await telegram_marketing_service.notify_marketing_admins(
+                        admin_message
+                    )
                 )
 
-                if not notification_result.get("ok"):
-                    print(
-                        "[GANSEKOU MARKETING] "
-                        "Alerte administrateur non envoyée : "
-                        f"{notification_result}"
-                    )
+                admin_notification_sent = bool(
+                    notification_result.get("ok")
+                )
 
-            except Exception as exc:
                 print(
                     "[GANSEKOU MARKETING] "
-                    f"Erreur notification administrateur : {exc}"
+                    "Résultat notification administrateurs : "
+                    f"{notification_result}"
+                )
+
+            except Exception as exc:
+                admin_notification_sent = False
+                print(
+                    "[GANSEKOU MARKETING] "
+                    "ÉCHEC notification administrateurs : "
+                    f"{type(exc).__name__}: {repr(exc)}"
                 )
 
         if language == "en":
-            reply = (
-                "Thank you for your message. 🙏\n\n"
-                "Your request requires assistance from a GANSEKOU "
-                "advisor. It has been identified for human review.\n\n"
-                "Please wait while our team examines your situation."
-            )
+            if admin_notification_sent:
+                reply = (
+                    "Thank you! Your request has been recorded for "
+                    "GANSEKOU's team. An advisor can review it and "
+                    "check the availability of the requested resources."
+                )
+            else:
+                reply = (
+                    "Your request has been recorded, but our team "
+                    "could not be notified automatically. Please try "
+                    "again later or contact GANSEKOU directly."
+                )
         else:
-            reply = (
-                "Merci pour votre message. 🙏\n\n"
-                "Votre demande nécessite l'intervention d'un conseiller "
-                "GANSEKOU. Elle est identifiée pour un traitement humain.\n\n"
-                "Merci de patienter pendant que notre équipe examine "
-                "votre situation."
-            )
+            if admin_notification_sent:
+                reply = (
+                    "Merci ! Votre demande concernant les annales "
+                    "de mathématiques du Bac C a été enregistrée pour "
+                    "l'équipe GANSEKOU. Un conseiller pourra vérifier "
+                    "leur disponibilité et vous orienter."
+                )
+            else:
+                reply = (
+                    "Votre demande a été enregistrée, mais notre équipe "
+                    "n'a pas pu être notifiée automatiquement. "
+                    "Veuillez réessayer ultérieurement ou contacter "
+                    "directement GANSEKOU."
+                )
 
 
-
-    # ------------------------------------------------------------
     # INTELLIGENCE COMMERCIALE
     # ------------------------------------------------------------
 
