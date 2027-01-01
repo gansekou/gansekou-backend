@@ -86,6 +86,12 @@ _NEEDS = {
     "LIVRE": r"\b(livres?|manuels?|annales|books?)\b",
 }
 
+_FORMATS = {
+    "VIDEO": r"\b(videos?)\b",
+    "AUDIO": r"\b(audios?)\b",
+    "PDF": r"\bpdf\b",
+}
+
 _NEGATION = r"(\bpas|\bplus|\bnot)\s+(\w+\s+){0,2}$"
 
 
@@ -124,6 +130,7 @@ class ProspectContext:
     series: str | None = None
     subjects: list[str] = field(default_factory=list)
     needs: list[str] = field(default_factory=list)
+    formats: list[str] = field(default_factory=list)
 
     @property
     def level_label(self) -> str | None:
@@ -144,6 +151,7 @@ class ProspectContext:
             "matieres": self.subjects or None,
             "objectif": self.objective,
             "besoins": self.needs or None,
+            "formats": self.formats or None,
         }
 
         return {key: value for key, value in known.items() if value}
@@ -190,6 +198,11 @@ class ProspectContext:
             code for code, pattern in _NEEDS.items() if _find(pattern, text)
         ]
         self.needs = needs or self.needs
+
+        formats = [
+            code for code, pattern in _FORMATS.items() if _find(pattern, text)
+        ]
+        self.formats = formats or self.formats
 
 
 def build_context(

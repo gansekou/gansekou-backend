@@ -354,3 +354,85 @@ def test_pas_de_transfert(message):
 def test_demande_de_conseiller(message):
     from app.api.routes.marketing import marketing_asks_for_advisor
     assert marketing_asks_for_advisor(message)
+
+
+def test_contexte_sauvegarde_et_repris_sans_relire_l_historique(telegram, llm):
+    p = Prospect()
+    p.says("Je souhaite préparer mon Bac C.")
+    with SessionLocal() as db:
+        update = (db.query(MarketingTelegramUpdate)
+                  .filter_by(telegram_user_id=p.id).one())
+        assert update.payload["prospect_context"]["series"] == "C"
+        # Le texte d'origine n'est plus lisible : seul l'état sauvegardé compte.
+        update.message_text = "…"
+        db.commit()
+    engine.dispose()
+    p.says("Mathématiques.")
+    assert "'niveau': 'Terminale C'" in llm.data()
+
+
+def test_catalog_respecte_la_classe(telegram, llm):
+    p = Prospect()
+    p.says("Je souhaite préparer mon Bac C.")
+    p.says("Mathématiques.")
+    p.says("/catalog")
+    reply = telegram.to(p.id)[-1]
+    confirmed, unknown = reply.split("Niveau non renseigné")
+    assert "TEST maths Tle C" in confirmed
+    assert "TEST maths niveau inconnu" in unknown
+    for wrong in ["6e", "5e", "4e", "Tle D", "brouillon"]:
+        assert f"TEST maths {wrong}" not in reply
+
+
+def test_connaissances_transmises(telegram, llm):
+    p = Prospect()
+    p.says("Je prépare le Bac C")
+    data = llm.data()
+    assert "structure_educative" in data and "regles_d_acces" in data
+    assert "'Mathématiques': {'COURS': 1}" in data
+    assert "AUCUN" not in data.split("'catalog':")[0]
+
+
+def test_file_d_attente_sans_message_du_prospect(telegram, llm):
+    import asyncio
+
+    def run():
+        with SessionLocal() as db:
+            asyncio.run(notifications.retry_due(db))
+
+    def make_due():
+        with SessionLocal() as db:
+            u = (db.query(MarketingTelegramUpdate)
+                 .filter(MarketingTelegramUpdate.telegram_user_id == p.id,
+                         MarketingTelegramUpdate.payload.has_key(notifications.KEY)).one())
+            record = {**u.payload[notifications.KEY], "next_attempt_at": None}
+            u.payload = {**u.payload, notifications.KEY: record}
+            db.commit()
+
+    with SessionLocal() as db:   # demandes laissées par les autres tests
+        db.query(MarketingLead).update({"status": "RESOLVED"})
+        db.commit()
+
+    p = Prospect()
+    telegram.failures[ADMIN] = [httpx.ConnectError] * 6
+    p.says("Je préfère un conseiller")
+    assert "renvoyée automatiquement" in telegram.to(p.id)[-1]
+
+    run()                                   # pas encore l'heure
+    assert telegram.calls.count(ADMIN) == 3
+    make_due(); run()                       # échoue encore
+    assert telegram.calls.count(ADMIN) == 6 and p.delivery() == {"900": "failed"}
+    make_due(); run(); run()                # réussit, une seule fois
+    assert len(telegram.to(ADMIN)) == 1 and p.delivery() == {"900": "sent"}
+
+
+def test_file_d_attente_ignore_les_demandes_prises_en_charge(telegram, llm):
+    import asyncio
+    p = Prospect()
+    telegram.failures[ADMIN] = [httpx.ConnectError] * 3
+    p.says("Je préfère un conseiller")
+    with SessionLocal() as db:
+        db.query(MarketingLead).update({"status": "RESOLVED"})
+        db.commit()
+        asyncio.run(notifications.retry_due(db))
+    assert telegram.to(ADMIN) == []

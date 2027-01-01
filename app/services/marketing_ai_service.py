@@ -112,6 +112,15 @@ FORMAT TELEGRAM :
 
 PROFIL DU PROSPECT ET NIVEAU DES RESSOURCES :
 
+- ecosysteme décrit la structure éducative de GANSEKOU, les règles
+  d'accès et le nombre de ressources disponibles pour sa classe.
+  Une classe ou une matière qui y figure n'implique pas qu'une
+  ressource existe : seules catalog et les nombres le prouvent.
+- catalog est limité à 10 fiches : ne dis pas qu'il n'existe rien
+  d'autre si les nombres indiquent davantage.
+- Ne répète pas la même liste ni la même formule d'un message à
+  l'autre ; apporte seulement ce qui est nouveau.
+
 - Le champ prospect contient ce que le prospect a déjà dit ou ce qui
   s'en déduit (Bac C = Terminale C). Ces informations sont acquises :
   ne les redemande jamais.
@@ -160,6 +169,7 @@ sont les seules données vérifiées sur GANSEKOU.
         subscription_plans: list[dict] | None = None,
         conversation_history: list[dict] | None = None,
         prospect_context: dict | None = None,
+        knowledge: dict | None = None,
     ) -> str:
 
         # Vérification de la configuration
@@ -202,6 +212,7 @@ sont les seules données vérifiées sur GANSEKOU.
         context = {
             "language": language,
             "prospect": prospect_context or {},
+            "ecosysteme": knowledge or {},
             "catalog": safe_catalog,
             # Seuls les champs commerciaux, pas les objets SQLAlchemy.
             "subscription_plans": [
