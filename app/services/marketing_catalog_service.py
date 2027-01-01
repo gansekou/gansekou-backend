@@ -1,4 +1,5 @@
 
+import re
 from uuid import UUID
 
 from sqlalchemy import or_
@@ -6,6 +7,13 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.models.content import Content
 from app.models.content_translation import ContentTranslation
+from app.models.subject import Subject
+from app.services.marketing_context_service import (
+    ProspectContext,
+    SUBJECT_ALIASES,
+    normalize,
+    parse_school_class,
+)
 
 
 # Ces types correspondent aux types exposés par le catalogue public
@@ -212,6 +220,132 @@ class MarketingCatalogService:
                 language,
             )
             for item in contents
+        ]
+
+    @staticmethod
+    def subject_names(db: Session) -> tuple[str, ...]:
+        return tuple(sorted({row[0] for row in db.query(Subject.name_fr)}))
+
+    @staticmethod
+    def _level_match(content: Content, context: ProspectContext) -> str | None:
+        """
+        CONFIRME : le catalogue rattache le contenu à la classe visée.
+        NIVEAU_NON_RENSEIGNE : rien n'indique sa classe.
+        None : le contenu vise une autre classe ou une autre série.
+        """
+
+        def fits(level, series) -> bool:
+            return level == context.level and not (
+                series and context.series and series != context.series
+            )
+
+        # « AUCUN » n'est pas une classe : il est ignoré par le parseur.
+        classes = [
+            (level, series)
+            for _, level, series in (
+                parse_school_class(item.name_fr) for item in content.levels
+            )
+            if level
+        ]
+
+        if classes:
+            if any(fits(*item) for item in classes):
+                return "CONFIRME"
+            return None
+
+        specialties = {
+            item.name_fr.split()[0].upper()
+            for item in content.specialties
+            if item.name_fr.upper() in {"C", "D", "TI", "A4 ALL", "A4 ESP"}
+        }
+
+        if context.series and specialties and context.series not in specialties:
+            return None
+
+        # Sans classe enregistrée, un titre « Maths 6e » reste un indice.
+        for translation in content.translations:
+            _, level, series = parse_school_class(translation.title)
+            if level and not fits(level, series):
+                return None
+
+        return "NIVEAU_NON_RENSEIGNE"
+
+    @staticmethod
+    def search_for_prospect(
+        db: Session,
+        context: ProspectContext,
+        message: str,
+        language: str = "fr",
+        limit: int = 10,
+    ) -> list[dict]:
+        """
+        Recherche guidée par tout ce que le prospect a déjà dit.
+        Sans classe ni matière connue : recherche textuelle habituelle.
+        """
+
+        if not context.level and not context.subjects:
+            return MarketingCatalogService.search_catalog(
+                db=db,
+                search_term=message,
+                language=language,
+                limit=limit,
+            )
+
+        query = MarketingCatalogService._base_query(db).options(
+            selectinload(Content.levels),
+            selectinload(Content.specialties),
+        )
+
+        if context.subjects:
+            wanted = [
+                normalize(SUBJECT_ALIASES.get(name, name))
+                for name in context.subjects
+            ]
+            subject_ids = [
+                subject.id
+                for subject in db.query(Subject)
+                if any(
+                    re.fullmatch(pattern, normalize(subject.name_fr))
+                    for pattern in wanted
+                )
+            ]
+            query = query.filter(Content.subject_id.in_(subject_ids))
+
+        # ponytail: filtrage en mémoire ; passer en SQL si le catalogue
+        # dépasse quelques milliers de contenus.
+        contents = query.order_by(
+            Content.published_at.desc().nullslast(),
+            Content.created_at.desc(),
+        ).all()
+
+        matches = []
+
+        for content in contents:
+            match = (
+                MarketingCatalogService._level_match(content, context)
+                if context.level
+                else "NIVEAU_NON_DEMANDE"
+            )
+
+            if match:
+                matches.append((content, match))
+
+        # Confirmés d'abord, puis le type de ressource demandé.
+        matches.sort(
+            key=lambda pair: (
+                pair[1] != "CONFIRME",
+                bool(context.needs)
+                and pair[0].content_type not in context.needs,
+            )
+        )
+
+        return [
+            {
+                **MarketingCatalogService._serialize_content(item, language),
+                "levels": [level.name_fr for level in item.levels],
+                "level_match": match,
+            }
+            for item, match in matches[:limit]
         ]
 
     @staticmethod

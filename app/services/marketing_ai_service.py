@@ -110,6 +110,22 @@ FORMAT TELEGRAM :
 - Réponds en français ou en anglais selon la langue du prospect.
 - Termine par une question commerciale utile lorsque pertinent.
 
+PROFIL DU PROSPECT ET NIVEAU DES RESSOURCES :
+
+- Le champ prospect contient ce que le prospect a déjà dit ou ce qui
+  s'en déduit (Bac C = Terminale C). Ces informations sont acquises :
+  ne les redemande jamais.
+- Pose une question seulement si une information absente de prospect
+  change réellement la ressource à proposer. Une seule à la fois.
+- level_match = CONFIRME : ressource rattachée à sa classe.
+- level_match = NIVEAU_NON_RENSEIGNE : ne la présente jamais comme
+  adaptée à sa classe ; précise que son niveau reste à confirmer.
+- Ne propose jamais un contenu d'une classe inférieure pour préparer
+  un examen.
+- Si catalog ne contient rien qui réponde à la demande (matière, thème
+  ou type précis), dis-le honnêtement et demande : « Souhaitez-vous
+  que je vous mette en relation avec un conseiller pour vérifier ? »
+
 Les informations du catalogue et des abonnements transmises
 sont les seules données vérifiées sur GANSEKOU.
 """
@@ -143,6 +159,7 @@ sont les seules données vérifiées sur GANSEKOU.
         language: str = "fr",
         subscription_plans: list[dict] | None = None,
         conversation_history: list[dict] | None = None,
+        prospect_context: dict | None = None,
     ) -> str:
 
         # Vérification de la configuration
@@ -184,8 +201,19 @@ sont les seules données vérifiées sur GANSEKOU.
         # Préparation du contexte commercial
         context = {
             "language": language,
+            "prospect": prospect_context or {},
             "catalog": safe_catalog,
-            "subscription_plans": subscription_plans or [],
+            # Seuls les champs commerciaux, pas les objets SQLAlchemy.
+            "subscription_plans": [
+                plan if isinstance(plan, dict) else {
+                    "name": plan.name,
+                    "price_xaf": plan.price_xaf,
+                    "duration_days": plan.duration_days,
+                    "period": plan.period,
+                    "description": plan.description,
+                }
+                for plan in subscription_plans or []
+            ],
         }
 
         # Préparation de l'historique conversationnel

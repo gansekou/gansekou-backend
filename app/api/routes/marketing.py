@@ -1,4 +1,5 @@
 import hmac
+import re
 
 from datetime import datetime, timezone
 from uuid import UUID
@@ -38,6 +39,7 @@ from app.schemas.marketing import (
 )
 
 from app.services.telegram_marketing_service import (
+    redact_bot_token,
     telegram_marketing_service,
 )
 
@@ -51,6 +53,13 @@ from app.services.marketing_ai_service import (
 
 from app.services.marketing_subscription_service import (
     marketing_subscription_service,
+)
+
+from app.services import marketing_notification_service as notifications
+
+from app.services.marketing_context_service import (
+    build_context,
+    normalize,
 )
 
 
@@ -241,7 +250,40 @@ def marketing_requires_human(message: str) -> bool:
         "premium ne fonctionne pas",
     ]
 
-    return any(term in normalized for term in sensitive_terms)
+    return (
+        any(term in normalized for term in sensitive_terms)
+        or marketing_asks_for_advisor(message)
+    )
+
+
+def marketing_asks_for_advisor(message: str) -> bool:
+    """« Je préfère un conseiller », « un conseiller svp »…"""
+
+    normalized = normalize(message)
+    advisor = r"(conseill?er|conseillere|advisor|adviser)"
+
+    # « Je ne veux pas de conseiller », « pas besoin d'un conseiller ».
+    refusal = (
+        r"\b(pas|sans|no|not|don't)\b\s+"
+        r"(?:(?:besoin|envie|de|d'|un|une|a|avec|parler|contacter|"
+        r"want|need|to|talk|an)\s*){0,4}"
+    )
+
+    if re.search(refusal + advisor, normalized):
+        return False
+
+    wish = (
+        r"(prefere|veux|voudrais|souhaite|aimerais|besoin|parler|contacter|"
+        r"joindre|relation|contact|passez|want|need|prefer|talk|speak)"
+    )
+
+    return bool(
+        re.search(rf"\b{wish}\b[^.!?]{{0,30}}\b{advisor}\b", normalized)
+        or re.fullmatch(
+            rf"\W*(un |an )?{advisor}\W*(svp|stp|please|s'il vous plait)?\W*",
+            normalized,
+        )
+    )
 
 def marketing_accepts_human_handoff(
     message: str,
@@ -278,6 +320,12 @@ def marketing_accepts_human_handoff(
     assistant_offered_handoff = any(
         phrase in normalized_reply
         for phrase in handoff_phrases
+    ) or bool(
+        # Toute question proposant un conseiller.
+        re.search(
+            r"(conseiller|advisor)[^.!?]*\?|\b(mette en relation)\b[^?]*\?",
+            normalized_reply,
+        )
     )
 
     if not assistant_offered_handoff:
@@ -566,6 +614,34 @@ async def telegram_webhook(
         else "fr"
     )
 
+    # ------------------------------------------------------------
+    # CONTEXTE DU PROSPECT (reconstruit depuis la base)
+    # ------------------------------------------------------------
+
+    stored_messages = (
+        db.query(MarketingTelegramUpdate.message_text)
+        .filter(
+            MarketingTelegramUpdate.lead_id == lead.id,
+            MarketingTelegramUpdate.id != update.id,
+            MarketingTelegramUpdate.update_type == "MESSAGE",
+        )
+        .order_by(MarketingTelegramUpdate.received_at.desc())
+        .limit(200)
+        .all()
+    )
+
+    context = build_context(
+        [row[0] for row in reversed(stored_messages)] + [user_message],
+        marketing_catalog_service.subject_names(db),
+    )
+
+    # Notification restée en échec : nouvel essai à ce message.
+    if (
+        lead.status == "NEEDS_HUMAN"
+        and notifications.latest_request(db, lead) is not None
+    ):
+        await notifications.deliver(db, lead)
+
     
     # ------------------------------------------------------------
     # COMMANDES TELEGRAM ET TRAITEMENT DES MESSAGES
@@ -691,77 +767,82 @@ async def telegram_webhook(
             else "NEEDS_HUMAN"
         )
 
-        db.commit()
-
-        admin_notification_sent = already_waiting
-
-        should_notify_admins = (
-            not already_waiting or accepted_human_handoff
+        request_update = (
+            notifications.latest_request(db, lead)
+            if already_waiting
+            else None
         )
 
-        if should_notify_admins:
+        # Nouvelle demande, ou acceptation explicite alors qu'aucune
+        # notification n'a jamais été enregistrée.
+        if request_update is None and (
+            not already_waiting or accepted_human_handoff
+        ):
+            profile = context.summary() or "non renseigné"
             admin_message = (
-                "🔔 NOUVELLE DEMANDE DE CONSEILLER - GANSEKOU\\n\\n"
+                "🔔 NOUVELLE DEMANDE DE CONSEILLER - GANSEKOU\n\n"
                 f"Prospect : {lead.first_name or ''} "
-                f"{lead.last_name or ''}\\n"
-                f"Username : @{lead.username or 'non renseigné'}\\n"
-                f"Telegram ID : {lead.telegram_user_id}\\n"
-                f"Chat ID : {lead.telegram_chat_id}\\n\\n"
-                f"Message du prospect : {user_message}\\n\\n"
-                "Statut : NEEDS_HUMAN\\n"
+                f"{lead.last_name or ''}\n"
+                f"Username : @{lead.username or 'non renseigné'}\n"
+                f"Telegram ID : {lead.telegram_user_id}\n"
+                f"Chat ID : {lead.telegram_chat_id}\n"
+                f"Profil : {profile}\n\n"
+                f"Message du prospect : {user_message}\n\n"
+                "Statut : NEEDS_HUMAN\n"
                 "Action : examiner la demande et contacter le prospect."
             )
+            notifications.open_request(update, admin_message)
+            request_update = update
 
-            try:
-                notification_result = (
-                    await telegram_marketing_service.notify_marketing_admins(
-                        admin_message
-                    )
-                )
+        # Statut et notification à envoyer : même transaction.
+        db.commit()
 
-                admin_notification_sent = bool(
-                    notification_result.get("ok")
-                )
+        if request_update is None:
+            # Demande ancienne, sans preuve d'envoi : ne rien affirmer.
+            admin_notification_sent = None
+        elif request_update is update:
+            admin_notification_sent = await notifications.deliver(db, lead)
+        else:
+            # Déjà retentée plus haut si elle avait échoué.
+            admin_notification_sent = notifications.delivered(request_update)
 
-                print(
-                    "[GANSEKOU MARKETING] "
-                    "Résultat notification administrateurs : "
-                    f"{notification_result}"
-                )
+            if lead.status == "IN_PROGRESS":
+                admin_notification_sent = admin_notification_sent or None
 
-            except Exception as exc:
-                admin_notification_sent = False
-                print(
-                    "[GANSEKOU MARKETING] "
-                    "ÉCHEC notification administrateurs : "
-                    f"{type(exc).__name__}: {repr(exc)}"
-                )
+        subject = f" ({context.summary()})" if context.summary() else ""
 
         if language == "en":
             if admin_notification_sent:
                 reply = (
-                    "Thank you! Your request has been recorded for "
-                    "GANSEKOU's team. An advisor can review it and "
-                    "check the availability of the requested resources."
+                    f"Thank you! Your request{subject} has been sent to "
+                    "GANSEKOU's team. An advisor can review it."
+                )
+            elif admin_notification_sent is None:
+                reply = (
+                    f"Your request{subject} is already recorded for "
+                    "GANSEKOU's team."
                 )
             else:
                 reply = (
-                    "Your request has been recorded, but our team "
-                    "could not be notified automatically. Please try "
+                    f"Your request{subject} has been recorded, but I could "
+                    "not confirm that our team was notified. Please try "
                     "again later or contact GANSEKOU directly."
                 )
         else:
             if admin_notification_sent:
                 reply = (
-                    "Merci ! Votre demande concernant les annales "
-                    "de mathématiques du Bac C a été enregistrée pour "
-                    "l'équipe GANSEKOU. Un conseiller pourra vérifier "
-                    "leur disponibilité et vous orienter."
+                    f"Merci ! Votre demande{subject} a été transmise à "
+                    "l'équipe GANSEKOU. Un conseiller pourra l'examiner."
+                )
+            elif admin_notification_sent is None:
+                reply = (
+                    f"Votre demande{subject} est déjà enregistrée pour "
+                    "l'équipe GANSEKOU."
                 )
             else:
                 reply = (
-                    "Votre demande a été enregistrée, mais notre équipe "
-                    "n'a pas pu être notifiée automatiquement. "
+                    f"Votre demande{subject} a été enregistrée, mais je ne "
+                    "peux pas confirmer que notre équipe a été notifiée. "
                     "Veuillez réessayer ultérieurement ou contacter "
                     "directement GANSEKOU."
                 )
@@ -774,9 +855,10 @@ async def telegram_webhook(
     else:
 
         try:
-            catalog_items = marketing_catalog_service.search_catalog(
+            catalog_items = marketing_catalog_service.search_for_prospect(
                 db=db,
-                search_term=user_message,
+                context=context,
+                message=user_message,
                 language=language,
                 limit=10,
             )
@@ -868,6 +950,7 @@ async def telegram_webhook(
                     language=language,
                     subscription_plans=subscription_plans,
                     conversation_history=conversation_history,
+                    prospect_context=context.as_dict(),
                 )
         except Exception as exc:
 
@@ -1224,26 +1307,19 @@ async def approve_marketing_action(
             action.target_chat_id,
             action.message_text,
         )
-        
+
         result_data = telegram_result.get("result", {})
-        message_id = result_data.get("message_id")
-        
+
         action.status = "SENT"
-        action.provider_message_id = (
-            str(message_id) if message_id is not None else None
-        )
+        action.provider_message_id = result_data.get("message_id")
         action.sent_at = datetime.now(timezone.utc)
         action.error_message = None
 
-        action.sent_at = datetime.now(timezone.utc)
-
-        action.error_message = None
-
-    except HTTPException as exc:
+    except Exception as exc:
 
         action.status = "FAILED"
 
-        action.error_message = str(exc.detail)
+        action.error_message = redact_bot_token(str(exc))[:1000]
 
     db.commit()
 
