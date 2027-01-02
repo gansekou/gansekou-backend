@@ -87,7 +87,9 @@ def collect_data(
             limit=MAX_ITEMS,
         )
 
-    if not items and not plans:
+    original_educational = bool(school_class and not items and not plans)
+
+    if not items and not plans and not original_educational:
         raise HTTPException(
             status_code=422,
             detail="Aucun élément du catalogue à promouvoir pour ce choix.",
@@ -107,6 +109,10 @@ def collect_data(
         "catalog": items,
         "subscription_plans": plans,
         "regles_d_acces": ACCESS_RULES,
+        "publication_type": (
+            "ORIGINAL_EDUCATIONAL" if original_educational else "CATALOG"
+        ),
+        "school_class": school_class if original_educational else None,
     }
 
 
