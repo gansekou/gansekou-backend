@@ -74,3 +74,5 @@ from app.models.marketing_channel import (
     MarketingChannelLead,
     MarketingChannelMessage,
 )
+
+from app.models.marketing_publication import MarketingPublication, MarketingConsent
