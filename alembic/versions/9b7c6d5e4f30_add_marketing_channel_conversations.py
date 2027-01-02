@@ -1,4 +1,4 @@
-""""Add non-destructive multichannel marketing conversations.
+"""Add non-destructive multichannel marketing conversations.
 
 Revision ID: 9b7c6d5e4f30
 Revises: a9b8c7d6e5f4
