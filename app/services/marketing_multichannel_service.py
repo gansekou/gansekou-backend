@@ -292,11 +292,145 @@ async def process_due(db: Session) -> int:
     return processed
 
 
+
+async def ensure_daily_publications(db: Session) -> int:
+    """Fan out today's automatically generated campaigns to enabled channels."""
+    if not settings.MARKETING_DAILY_AUTOPUBLISH_ENABLED:
+        return 0
+
+    from app.models.marketing_campaign import MarketingCampaign
+    from app.services.marketing_channel_content import adapt_campaign_copy
+
+    campaigns = (
+        db.query(MarketingCampaign)
+        .filter(
+            MarketingCampaign.title.like("AUTO_TG:%"),
+            MarketingCampaign.content.is_not(None),
+            MarketingCampaign.scheduled_at.is_not(None),
+            MarketingCampaign.scheduled_at >= now_utc() - timedelta(hours=24),
+        )
+        .order_by(MarketingCampaign.scheduled_at.asc())
+        .all()
+    )
+    created = 0
+
+    for campaign in campaigns:
+        # Facebook supports text-only Page feed posts.
+        if settings.MARKETING_FACEBOOK_ENABLED and settings.META_PAGE_ID and settings.META_PAGE_ACCESS_TOKEN:
+            exists = db.query(MarketingPublication.id).filter_by(
+                campaign_id=campaign.id,
+                channel="FACEBOOK",
+                destination=settings.META_PAGE_ID,
+            ).first()
+            if not exists:
+                try:
+                    copy = await adapt_campaign_copy(
+                        campaign.content, "FACEBOOK", campaign.language,
+                    )
+                    db.add(MarketingPublication(
+                        campaign_id=campaign.id,
+                        channel="FACEBOOK",
+                        destination=settings.META_PAGE_ID,
+                        content=copy,
+                        scheduled_at=campaign.scheduled_at,
+                        status="SCHEDULED",
+                    ))
+                    db.commit()
+                    created += 1
+                except Exception:
+                    db.rollback()
+                    logger.exception(
+                        "[GANSEKOU MARKETING] Facebook adaptation failed campaign=%s",
+                        campaign.id,
+                    )
+
+        # Instagram Feed requires a publicly fetchable media asset. Never
+        # fabricate a media URL or attempt a text-only feed publication.
+        if settings.MARKETING_INSTAGRAM_ENABLED:
+            exists = db.query(MarketingPublication.id).filter_by(
+                campaign_id=campaign.id, channel="INSTAGRAM",
+            ).first()
+            if not exists:
+                logger.info(
+                    "[GANSEKOU MARKETING] Instagram skipped campaign=%s: "
+                    "no verified public media asset is attached.",
+                    campaign.id,
+                )
+
+        # WhatsApp outbound marketing is sent only to the latest explicit
+        # consent state and only through the configured approved template.
+        if (
+            settings.MARKETING_WHATSAPP_ENABLED
+            and settings.MARKETING_WHATSAPP_TEMPLATE_NAME
+            and settings.MARKETING_WHATSAPP_TEMPLATE_BODY_VARIABLE
+        ):
+            latest = (
+                select(
+                    MarketingConsent.external_user_id.label("recipient"),
+                    MarketingConsent.status.label("status"),
+                    func.row_number().over(
+                        partition_by=MarketingConsent.external_user_id,
+                        order_by=(
+                            MarketingConsent.captured_at.desc(),
+                            MarketingConsent.id.desc(),
+                        ),
+                    ).label("row_number"),
+                )
+                .where(
+                    MarketingConsent.channel == "WHATSAPP",
+                    MarketingConsent.purpose == "MARKETING",
+                )
+                .subquery()
+            )
+            recipients = [
+                row[0] for row in db.execute(
+                    select(latest.c.recipient).where(
+                        latest.c.row_number == 1,
+                        latest.c.status == "GRANTED",
+                    )
+                ).all()
+            ]
+            if recipients:
+                try:
+                    copy = await adapt_campaign_copy(
+                        campaign.content, "WHATSAPP", campaign.language,
+                    )
+                    for recipient in recipients:
+                        exists = db.query(MarketingPublication.id).filter_by(
+                            campaign_id=campaign.id,
+                            channel="WHATSAPP",
+                            destination=recipient,
+                        ).first()
+                        if exists:
+                            continue
+                        db.add(MarketingPublication(
+                            campaign_id=campaign.id,
+                            channel="WHATSAPP",
+                            destination=recipient,
+                            content=copy,
+                            scheduled_at=campaign.scheduled_at,
+                            status="SCHEDULED",
+                        ))
+                        created += 1
+                    db.commit()
+                except Exception:
+                    db.rollback()
+                    logger.exception(
+                        "[GANSEKOU MARKETING] WhatsApp adaptation failed campaign=%s",
+                        campaign.id,
+                    )
+    return created
+
+
 async def run_worker(session_factory, stop_event: asyncio.Event) -> None:
     logger.info("[GANSEKOU MARKETING] Worker multicanal démarré.")
     while not stop_event.is_set():
         try:
             with session_factory() as db:
+                if settings.MARKETING_DAILY_AUTOPUBLISH_ENABLED:
+                    from app.services.marketing_daily_scheduler import ensure_daily_campaigns
+                    await ensure_daily_campaigns(db)
+                    await ensure_daily_publications(db)
                 await process_due(db)
         except asyncio.CancelledError:
             raise
