@@ -148,7 +148,7 @@ def publication_status(db: Session = Depends(get_db)):
             and settings.MARKETING_WHATSAPP_TEMPLATE_BODY_VARIABLE
         ),
         "instagram_media_requirement": "PUBLIC_HTTPS_JPEG",
-        "meta_metrics_sync": {"enabled": True, "interval_hours": 6, "channels": ["FACEBOOK", "INSTAGRAM"]},
+        "meta_metrics_sync": {"enabled": settings.MARKETING_MULTICHANNEL_AUTOPUBLISH_ENABLED, "interval_hours": 6, "channels": ["FACEBOOK", "INSTAGRAM"]},
         "instagram_default_image_configured": is_public_jpeg_url(settings.MARKETING_INSTAGRAM_DEFAULT_IMAGE_URL),
         "required_permissions": {
             "FACEBOOK": ["pages_manage_posts", "pages_read_engagement", "pages_show_list", "read_insights", "Page task ANALYZE"],
