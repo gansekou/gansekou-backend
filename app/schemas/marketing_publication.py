@@ -41,7 +41,7 @@ class MarketingConsentCreate(BaseModel):
 
     external_user_id: str = Field(min_length=8, max_length=191)
     status: Literal["GRANTED", "REVOKED"]
-    source: Literal["WEB_FORM", "WHATSAPP_KEYWORD", "IMPORT", "ADMIN"]
+    source: Literal["WEB_FORM", "USER_ACCOUNT", "WHATSAPP_KEYWORD", "IMPORT", "ADMIN"]
     evidence: dict
     idempotency_key: str | None = Field(default=None, max_length=191)
 
