@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import re
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -61,14 +62,24 @@ def create_publication(
         raise HTTPException(422, "La légende Instagram dépasse 2200 caractères.")
     if data.channel == "WHATSAPP" and len(data.content) > 1024:
         raise HTTPException(422, "Le texte WhatsApp dépasse 1024 caractères.")
+    if data.channel == "TELEGRAM":
+        destination = "@" + settings.MARKETING_TELEGRAM_CHANNEL.strip().lstrip("@").lower()
+        if db.get(__import__("app.models.marketing_campaign", fromlist=["MarketingChannel"]).MarketingChannel, destination) is None:
+            raise HTTPException(409, "Le canal Telegram doit être vérifié avant programmation.")
+    elif data.channel in {"FACEBOOK", "INSTAGRAM"}:
+        if not settings.META_PAGE_ID or not settings.META_PAGE_ACCESS_TOKEN:
+            raise HTTPException(503, "La Page Meta et son jeton ne sont pas configurés.")
+        destination = settings.META_PAGE_ID
+    else:
+        destination = data.destination
     if data.channel == "INSTAGRAM":
         if not data.media_url or not data.media_url.startswith("https://"):
             raise HTTPException(
                 422, "Instagram exige une URL HTTPS publique pour le média."
             )
     if data.channel == "WHATSAPP":
-        if not data.destination:
-            raise HTTPException(422, "Le destinataire WhatsApp est obligatoire.")
+        if not data.destination or not re.fullmatch(r"[1-9][0-9]{7,14}", data.destination):
+            raise HTTPException(422, "Le destinataire WhatsApp doit être au format international E.164, sans + ni espaces.")
         if not settings.MARKETING_WHATSAPP_TEMPLATE_NAME:
             raise HTTPException(
                 503, "Aucun modèle WhatsApp approuvé n'est configuré."
@@ -77,7 +88,7 @@ def create_publication(
     publication = MarketingPublication(
         campaign_id=campaign.id,
         channel=data.channel,
-        destination=data.destination,
+        destination=destination,
         content=data.content,
         media_url=data.media_url,
         media_type=data.media_type,
@@ -153,6 +164,12 @@ def record_marketing_consent(
             idempotency_key=data.idempotency_key,
         ).first()
         if existing:
+            if (
+                existing.external_user_id != data.external_user_id
+                or existing.status != data.status
+                or existing.source != data.source
+            ):
+                raise HTTPException(409, "Clé d’idempotence déjà utilisée pour un autre événement.")
             return existing
 
     consent = MarketingConsent(
