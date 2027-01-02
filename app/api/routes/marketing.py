@@ -613,8 +613,8 @@ async def whatsapp_webhook_notification(
     db: Session = Depends(get_db),
 ):
     """
-    Vérifie la signature SHA-256 de Meta puis accuse réception.
-    Le traitement des messages sera ajouté dans le service WhatsApp.
+    Vérifie la signature Meta, déduplique les événements et traite
+    les messages entrants avec l'intelligence commerciale GANSEKOU.
     """
 
     app_secret = settings.WHATSAPP_CLOUD_API_APP_SECRET
@@ -661,12 +661,6 @@ async def whatsapp_webhook_notification(
             detail="Format de notification WhatsApp invalide.",
         )
 
-    if not isinstance(payload, dict):
-        raise HTTPException(
-            status_code=400,
-            detail="Format de notification WhatsApp invalide.",
-        )
-
     if not settings.MARKETING_WHATSAPP_ENABLED:
         return {
             "ok": True,
@@ -684,9 +678,9 @@ async def whatsapp_webhook_notification(
         logging.getLogger("uvicorn.error").exception(
             "[GANSEKOU WHATSAPP] Webhook processing failed"
         )
-        # Meta doit recevoir un 200 après validation de la signature.
-        # Le message entrant a une clé provider permettant la déduplication
-        # si Meta renvoie l'événement après une erreur réseau.
+        # Meta reçoit un accusé de réception après validation de la signature.
+        # Les messages dont le traitement échoue restent marqués pour reprise
+        # lorsqu'un événement identique est livré de nouveau.
         return {
             "ok": True,
             "received": True,
