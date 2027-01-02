@@ -187,7 +187,7 @@ def record_marketing_consent(
         ).first()
         if existing:
             if (
-                existing.external_user_id != data.external_user_id
+                existing.external_user_id != recipient
                 or existing.status != data.status
                 or existing.source != data.source
             ):
