@@ -10,9 +10,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: marketing-backend-tests-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   pytest:
