@@ -146,6 +146,8 @@ def marketing_status(
         "messenger_enabled": settings.MARKETING_MESSENGER_ENABLED,
 
         "instagram_enabled": settings.MARKETING_INSTAGRAM_ENABLED,
+
+        "facebook_enabled": settings.MARKETING_FACEBOOK_ENABLED,
     }
 
 
