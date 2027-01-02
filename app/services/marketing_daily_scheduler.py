@@ -39,10 +39,8 @@ def _class_for_slot(day, slot_index):
 
 def _scheduled_at_for_slot(db: Session, day, slot_local, now: datetime, marker: str):
     """Échelonne les créneaux récupérés après une interruption."""
-    slot_utc = slot_local.astimezone(timezone.utc)
-    if now - slot_utc <= timedelta(minutes=60):
-        return slot_utc
-
+    # Tout créneau déjà passé entre dans la file de rattrapage :
+    # même un retard inférieur à une heure ne doit pas dépasser les créneaux antérieurs.
     local_day = now.astimezone(LOCAL_TZ).date()
     yesterday_prefix = f"AUTO_TG:{local_day - timedelta(days=1):%Y%m%d}:%"
     today_prefix = f"AUTO_TG:{local_day:%Y%m%d}:%"
