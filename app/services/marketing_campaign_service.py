@@ -309,6 +309,14 @@ async def run_worker(session_factory, stop: asyncio.Event) -> None:
         while not stop.is_set():
             try:
                 with session_factory() as db:
+
+                    if settings.MARKETING_DAILY_AUTOPUBLISH_ENABLED:
+                        from app.services.marketing_daily_scheduler import (
+                            ensure_daily_campaigns,
+                        )
+                
+                        await ensure_daily_campaigns(db)
+                
                     await run_due(db, stop)
 
                 worker_state["last_error"] = None
