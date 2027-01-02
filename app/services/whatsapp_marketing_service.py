@@ -163,7 +163,10 @@ class WhatsAppMarketingService:
         elif object_type in {"page", "instagram"}:
             channel = "MESSENGER" if object_type == "page" else "INSTAGRAM"
             enabled = (
-                settings.MARKETING_MESSENGER_ENABLED
+                (
+                    settings.MARKETING_MESSENGER_ENABLED
+                    or settings.MARKETING_FACEBOOK_ENABLED
+                )
                 if channel == "MESSENGER"
                 else settings.MARKETING_INSTAGRAM_ENABLED
             )
@@ -186,6 +189,9 @@ class WhatsAppMarketingService:
                             events.append(change.get("value") or {})
 
                 for event in events:
+                    if channel == "MESSENGER" and not settings.MARKETING_MESSENGER_ENABLED:
+                        ignored += 1
+                        continue
                     message = event.get("message") or {}
                     if message.get("is_echo") or event.get("is_self"):
                         ignored += 1
