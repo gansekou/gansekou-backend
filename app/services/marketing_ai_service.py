@@ -357,7 +357,7 @@ RÈGLES :
                 {"role": "system", "content": campaign_prompt},
                 {
                     "role": "system",
-                    "content": f"CONTEXTE DE PUBLICATION :\\n{data}",
+                    "content": f"CONTEXTE DE PUBLICATION :\n{data}",
                 },
                 {"role": "user", "content": request},
             ],
