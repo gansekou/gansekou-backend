@@ -351,6 +351,7 @@ async def ensure_daily_publications(db: Session) -> int:
             MarketingCampaign.content.is_not(None),
             MarketingCampaign.scheduled_at.is_not(None),
             MarketingCampaign.scheduled_at >= now_utc() - timedelta(hours=24),
+            MarketingCampaign.status != "CANCELLED",
         )
         .order_by(MarketingCampaign.scheduled_at.asc())
         .all()
