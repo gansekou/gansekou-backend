@@ -95,6 +95,15 @@ class WhatsAppMarketingService:
                 "messaging_type": "RESPONSE",
                 "message": {"text": text[:2000]},
             }
+        elif channel == "FACEBOOK":
+            if not self.is_meta_page_configured():
+                raise RuntimeError("Les identifiants Meta Page ne sont pas configurés.")
+            url = f"{self.GRAPH_BASE_URL}/{version}/{recipient}/comments"
+            headers = {
+                "Authorization": f"Bearer {settings.META_PAGE_ACCESS_TOKEN}",
+                "Content-Type": "application/json",
+            }
+            payload = {"message": text[:8000]}
         else:
             raise ValueError(f"Canal Meta non pris en charge : {channel}")
 
@@ -206,6 +215,39 @@ class WhatsAppMarketingService:
                     processed += outcome == "processed"
                     duplicates += outcome == "duplicate"
                     ignored += outcome == "ignored"
+
+                # Les commentaires publics Facebook sont un flux distinct
+                # des messages privés Messenger.
+                if channel == "MESSENGER" and settings.MARKETING_FACEBOOK_ENABLED:
+                    for change in entry.get("changes") or []:
+                        if change.get("field") != "feed":
+                            continue
+                        value = change.get("value") or {}
+                        if value.get("item") != "comment" or value.get("verb") != "add":
+                            continue
+                        author = value.get("from") or {}
+                        if not author.get("id") or str(author.get("id")) == str(entry.get("id")):
+                            ignored += 1
+                            continue
+                        comment_id = value.get("comment_id") or value.get("id")
+                        outcome = await self._process_inbound(
+                            db=db,
+                            channel="FACEBOOK",
+                            sender=author.get("id"),
+                            provider_id=comment_id,
+                            text=value.get("message"),
+                            message_type="comment",
+                            contact=author,
+                            raw_payload={
+                                **value,
+                                "comment_id": comment_id,
+                                "post_id": value.get("post_id"),
+                            },
+                            conversation_id=value.get("post_id"),
+                        )
+                        processed += outcome == "processed"
+                        duplicates += outcome == "duplicate"
+                        ignored += outcome == "ignored"
         else:
             return {"ok": True, "ignored": "unsupported_object"}
 
@@ -227,6 +269,7 @@ class WhatsAppMarketingService:
         message_type: str,
         contact: dict,
         raw_payload: dict,
+        conversation_id: str | None = None,
     ) -> str:
         if not isinstance(provider_id, str) or not isinstance(sender, str):
             return "ignored"
@@ -264,7 +307,7 @@ class WhatsAppMarketingService:
             lead = MarketingChannelLead(
                 channel=channel,
                 external_user_id=sender,
-                external_conversation_id=sender,
+                external_conversation_id=conversation_id or sender,
                 display_name=self._profile_name(contact),
                 username=contact.get("username"),
                 status="NEW",
@@ -274,6 +317,8 @@ class WhatsAppMarketingService:
         else:
             lead.display_name = self._profile_name(contact) or lead.display_name
             lead.username = contact.get("username") or lead.username
+            if conversation_id:
+                lead.external_conversation_id = conversation_id
 
         lead.last_message_at = datetime.now(timezone.utc)
         inbound = MarketingChannelMessage(
@@ -402,7 +447,12 @@ class WhatsAppMarketingService:
             except Exception:
                 logger.exception("[GANSEKOU WHATSAPP] Admin notification failed")
 
-            if language == "en":
+            if lead.channel == "FACEBOOK":
+                reply = (
+                    "Merci pour votre message. Pour protéger vos informations, "
+                    "écrivez-nous en privé afin que notre équipe puisse vous aider."
+                )
+            elif language == "en":
                 reply = (
                     "Thank you. Your request has been forwarded to the GANSEKOU team."
                     if notified else
@@ -446,14 +496,19 @@ class WhatsAppMarketingService:
         sent = False
         provider_reply_id = None
         try:
+            recipient = (
+                (inbound.payload or {}).get("comment_id")
+                if lead.channel == "FACEBOOK"
+                else lead.external_user_id
+            )
             result = await self.send_text(
-                lead.external_user_id, reply, channel=lead.channel,
+                recipient, reply, channel=lead.channel,
             )
             messages = result.get("messages") or []
             provider_reply_id = (
                 messages[0].get("id")
                 if messages
-                else result.get("message_id")
+                else result.get("message_id") or result.get("id")
             )
             sent = bool(provider_reply_id)
         except Exception:
