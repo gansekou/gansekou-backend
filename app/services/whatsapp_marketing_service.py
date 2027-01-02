@@ -1,0 +1,361 @@
+import logging
+from datetime import datetime, timezone
+
+import httpx
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.models.marketing_channel import (
+    MarketingChannelLead,
+    MarketingChannelMessage,
+)
+from app.services.marketing_ai_service import marketing_ai_service
+from app.services.marketing_catalog_service import marketing_catalog_service
+from app.services.marketing_context_service import build_context
+from app.services.marketing_knowledge_service import marketing_knowledge_service
+from app.services.marketing_subscription_service import marketing_subscription_service
+from app.services.telegram_marketing_service import telegram_marketing_service
+
+
+logger = logging.getLogger("uvicorn.error")
+
+
+class WhatsAppMarketingService:
+    CHANNEL = "WHATSAPP"
+    GRAPH_BASE_URL = "https://graph.facebook.com"
+
+    def is_configured(self) -> bool:
+        return bool(
+            settings.WHATSAPP_CLOUD_API_ACCESS_TOKEN
+            and settings.WHATSAPP_CLOUD_API_PHONE_NUMBER_ID
+            and settings.WHATSAPP_CLOUD_API_APP_SECRET
+            and settings.WHATSAPP_WEBHOOK_VERIFY_TOKEN
+        )
+
+    @staticmethod
+    def _message_text(message: dict) -> tuple[str | None, str]:
+        kind = message.get("type", "unknown")
+        if kind == "text":
+            return (message.get("text") or {}).get("body"), "text"
+        if kind == "button":
+            return (message.get("button") or {}).get("text"), "button"
+        if kind == "interactive":
+            interactive = message.get("interactive") or {}
+            button = interactive.get("button_reply") or {}
+            listed = interactive.get("list_reply") or {}
+            return button.get("title") or listed.get("title"), "interactive"
+        return None, kind
+
+    @staticmethod
+    def _profile_name(value: dict) -> str | None:
+        profile = value.get("profile") or {}
+        name = profile.get("name")
+        return name.strip()[:200] if isinstance(name, str) and name.strip() else None
+
+    async def send_text(self, recipient: str, text: str) -> dict:
+        if not self.is_configured():
+            raise RuntimeError("WhatsApp Cloud API n'est pas configurée.")
+
+        version = settings.WHATSAPP_CLOUD_API_VERSION.strip()
+        url = (
+            f"{self.GRAPH_BASE_URL}/{version}/"
+            f"{settings.WHATSAPP_CLOUD_API_PHONE_NUMBER_ID}/messages"
+        )
+        headers = {
+            "Authorization": f"Bearer {settings.WHATSAPP_CLOUD_API_ACCESS_TOKEN}",
+            "Content-Type": "application/json",
+        }
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": recipient,
+            "type": "text",
+            "text": {"preview_url": False, "body": text[:4096]},
+        }
+
+        async with httpx.AsyncClient(timeout=25.0) as client:
+            response = await client.post(url, headers=headers, json=payload)
+            if response.is_error:
+                logger.error(
+                    "[GANSEKOU WHATSAPP] Meta send failed: status=%s body=%s",
+                    response.status_code, response.text[:1000],
+                )
+            response.raise_for_status()
+            return response.json()
+
+    async def process_webhook_payload(self, db: Session, payload: dict) -> dict:
+        if not settings.MARKETING_WHATSAPP_ENABLED:
+            return {"ok": True, "received": True, "marketing_disabled": True}
+
+        if payload.get("object") != "whatsapp_business_account":
+            return {"ok": True, "ignored": "unsupported_object"}
+
+        processed = 0
+        duplicates = 0
+        ignored = 0
+
+        for entry in payload.get("entry") or []:
+            for change in entry.get("changes") or []:
+                value = change.get("value") or {}
+                metadata = value.get("metadata") or {}
+                phone_id = metadata.get("phone_number_id")
+                if (
+                    phone_id
+                    and str(phone_id) != str(settings.WHATSAPP_CLOUD_API_PHONE_NUMBER_ID)
+                ):
+                    ignored += 1
+                    continue
+
+                contacts = {
+                    str(item.get("wa_id")): item
+                    for item in (value.get("contacts") or [])
+                    if item.get("wa_id")
+                }
+
+                for message in value.get("messages") or []:
+                    outcome = await self._process_inbound(
+                        db=db,
+                        message=message,
+                        contact=contacts.get(str(message.get("from")), {}),
+                    )
+                    if outcome == "processed":
+                        processed += 1
+                    elif outcome == "duplicate":
+                        duplicates += 1
+                    else:
+                        ignored += 1
+
+        return {
+            "ok": True,
+            "received": True,
+            "processed": processed,
+            "duplicates": duplicates,
+            "ignored": ignored,
+        }
+
+    async def _process_inbound(
+        self, db: Session, message: dict, contact: dict,
+    ) -> str:
+        provider_id = message.get("id")
+        sender = message.get("from")
+        if not isinstance(provider_id, str) or not isinstance(sender, str):
+            return "ignored"
+
+        existing = (
+            db.query(MarketingChannelMessage)
+            .filter_by(channel=self.CHANNEL, provider_message_id=provider_id)
+            .first()
+        )
+        if existing:
+            return "duplicate"
+
+        text, message_type = self._message_text(message)
+        lead = (
+            db.query(MarketingChannelLead)
+            .filter_by(channel=self.CHANNEL, external_user_id=sender)
+            .first()
+        )
+        if lead is None:
+            lead = MarketingChannelLead(
+                channel=self.CHANNEL,
+                external_user_id=sender,
+                external_conversation_id=sender,
+                display_name=self._profile_name(contact),
+                status="NEW",
+            )
+            db.add(lead)
+            db.flush()
+        else:
+            lead.display_name = self._profile_name(contact) or lead.display_name
+
+        lead.last_message_at = datetime.now(timezone.utc)
+        inbound = MarketingChannelMessage(
+            channel=self.CHANNEL,
+            provider_message_id=provider_id,
+            lead=lead,
+            direction="INBOUND",
+            message_type=message_type,
+            message_text=text,
+            delivery_status="RECEIVED",
+            payload=message,
+        )
+        db.add(inbound)
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            return "duplicate"
+
+        if not isinstance(text, str) or not text.strip():
+            return "ignored"
+
+        await self._answer_text_message(db, lead, inbound, text.strip())
+        return "processed"
+
+    async def _answer_text_message(
+        self,
+        db: Session,
+        lead: MarketingChannelLead,
+        inbound: MarketingChannelMessage,
+        user_message: str,
+    ) -> None:
+        # Reuse the exact qualification and handoff rules already used by Telegram.
+        from app.api.routes.marketing import (
+            marketing_accepts_human_handoff,
+            marketing_has_premium_intent,
+            marketing_requires_human,
+            build_catalog_reply,
+        )
+
+        previous_messages = (
+            db.query(MarketingChannelMessage)
+            .filter(
+                MarketingChannelMessage.lead_id == lead.id,
+                MarketingChannelMessage.id != inbound.id,
+            )
+            .order_by(MarketingChannelMessage.received_at.desc())
+            .limit(12)
+            .all()
+        )
+        previous_messages.reverse()
+
+        previous_assistant_reply = None
+        for item in reversed(previous_messages):
+            if item.direction == "OUTBOUND" and item.message_text:
+                previous_assistant_reply = item.message_text
+                break
+            if item.direction == "INBOUND" and isinstance(item.payload, dict):
+                previous_assistant_reply = item.payload.get("assistant_reply")
+                if previous_assistant_reply:
+                    break
+
+        accepted_handoff = marketing_accepts_human_handoff(
+            user_message, previous_assistant_reply,
+        )
+        language = (
+            "en" if (lead.language_code or "").lower().startswith("en") else "fr"
+        )
+
+        inbound_history = [
+            item.message_text
+            for item in previous_messages
+            if item.direction == "INBOUND" and item.message_text
+        ]
+        subject_names = marketing_catalog_service.subject_names(db)
+        context = build_context(inbound_history, subject_names)
+        context.update(user_message, subject_names)
+        inbound.payload = {
+            **(inbound.payload or {}),
+            "prospect_context": context.as_dict(),
+        }
+        db.commit()
+
+        reply = ""
+        if user_message.lower().startswith(("bonjour", "/start", "salut", "hello")) and len(user_message) < 45 and not previous_messages:
+            reply = (
+                "Bienvenue chez GANSEKOU ! 🎓\n\n"
+                "Je suis l'assistant commercial de GANSEKOU. "
+                "Je peux vous aider à découvrir nos livres, cours, exercices "
+                "et sujets disponibles.\n\nQue recherchez-vous aujourd'hui ?"
+                if language == "fr"
+                else
+                "Welcome to GANSEKOU! 🎓\n\n"
+                "I am GANSEKOU's commercial assistant. I can help you discover "
+                "our books, courses, exercises and exam papers. What are you looking for?"
+            )
+        elif user_message.startswith("/premium") or marketing_has_premium_intent(user_message):
+            lead.status = "INTERESTED_PREMIUM"
+            db.commit()
+            reply = marketing_subscription_service.build_offers_message(db, language)
+            reply += "\n\n" + marketing_subscription_service.SUBSCRIPTION_URL
+        elif user_message.startswith("/catalog"):
+            reply = build_catalog_reply(db, context, language)
+        elif marketing_requires_human(user_message) or accepted_handoff:
+            lead.status = "NEEDS_HUMAN"
+            db.commit()
+            profile = context.summary() or "non renseigné"
+            admin_text = (
+                "🔔 DEMANDE DE CONSEILLER - GANSEKOU\n\n"
+                f"Canal : WhatsApp\nProspect : {lead.display_name or 'Non renseigné'}\n"
+                f"Numéro : {lead.external_user_id}\nProfil : {profile}\n\n"
+                f"Message : {user_message}\nStatut : NEEDS_HUMAN"
+            )
+            notified = False
+            try:
+                if telegram_marketing_service.admin_chat_ids():
+                    result = await telegram_marketing_service.notify_marketing_admins(admin_text)
+                    notified = bool(result.get("ok"))
+            except Exception:
+                logger.exception("[GANSEKOU WHATSAPP] Admin notification failed")
+
+            if language == "en":
+                reply = (
+                    "Thank you. Your request has been forwarded to the GANSEKOU team."
+                    if notified else
+                    "Your request is recorded. The team notification is not confirmed yet."
+                )
+            else:
+                reply = (
+                    "Merci. Votre demande a été transmise à l'équipe GANSEKOU."
+                    if notified else
+                    "Votre demande est enregistrée. La notification de l'équipe n'est pas encore confirmée."
+                )
+        else:
+            catalog_items = marketing_catalog_service.search_for_prospect(
+                db=db, context=context, message=user_message, language=language, limit=10,
+            )
+            plans = marketing_knowledge_service.offers(db)
+            history = []
+            for item in previous_messages:
+                if item.message_text:
+                    history.append({
+                        "role": "user" if item.direction == "INBOUND" else "assistant",
+                        "content": item.message_text,
+                    })
+            if not marketing_ai_service.is_configured():
+                reply = (
+                    "Notre assistant IA est momentanément indisponible. Veuillez réessayer."
+                    if language == "fr"
+                    else "Our AI assistant is temporarily unavailable. Please try again."
+                )
+            else:
+                reply = await marketing_ai_service.generate_reply(
+                    user_message=user_message,
+                    catalog_items=catalog_items,
+                    language=language,
+                    subscription_plans=plans,
+                    conversation_history=history,
+                    prospect_context=context.as_dict(),
+                    knowledge=marketing_knowledge_service.build(db, context, language),
+                )
+
+        sent = False
+        provider_reply_id = None
+        try:
+            result = await self.send_text(lead.external_user_id, reply)
+            messages = result.get("messages") or []
+            provider_reply_id = messages[0].get("id") if messages else None
+            sent = bool(provider_reply_id)
+        except Exception:
+            logger.exception("[GANSEKOU WHATSAPP] Reply send failed for lead=%s", lead.id)
+
+        inbound.payload = {
+            **(inbound.payload or {}),
+            "assistant_reply": reply,
+            "assistant_sent": sent,
+        }
+        db.add(MarketingChannelMessage(
+            channel=self.CHANNEL,
+            provider_message_id=provider_reply_id or f"local:{inbound.id}",
+            lead=lead,
+            direction="OUTBOUND",
+            message_type="text",
+            message_text=reply,
+            delivery_status="SENT" if sent else "FAILED",
+            payload={"in_reply_to": provider_id if (provider_id := inbound.provider_message_id) else None},
+        ))
+        db.commit()
+
+
+whatsapp_marketing_service = WhatsAppMarketingService()
