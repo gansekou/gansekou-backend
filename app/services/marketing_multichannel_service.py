@@ -22,6 +22,7 @@ from app.services.telegram_marketing_service import TelegramSendError, telegram_
 logger = logging.getLogger("uvicorn.error")
 GRAPH_BASE_URL = "https://graph.facebook.com"
 POLL_SECONDS = 10
+METRICS_POLL_SECONDS = 3600
 BATCH_SIZE = 10
 STALE_AFTER = timedelta(minutes=5)
 
@@ -652,6 +653,7 @@ async def ensure_daily_publications(db: Session) -> int:
 
 async def run_worker(session_factory, stop_event: asyncio.Event) -> None:
     logger.info("[GANSEKOU MARKETING] Worker multicanal démarré.")
+    next_metrics_poll = now_utc()
     while not stop_event.is_set():
         try:
             with session_factory() as db:
@@ -660,7 +662,9 @@ async def run_worker(session_factory, stop_event: asyncio.Event) -> None:
                     await ensure_daily_campaigns(db)
                     await ensure_daily_publications(db)
                 await process_due(db)
-                await sync_due_metrics(db)
+                if now_utc() >= next_metrics_poll:
+                    await sync_due_metrics(db)
+                    next_metrics_poll = now_utc() + timedelta(seconds=METRICS_POLL_SECONDS)
         except asyncio.CancelledError:
             raise
         except Exception:
