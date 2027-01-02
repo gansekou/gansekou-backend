@@ -150,6 +150,10 @@ class MultichannelPublisher:
                     "Aucun consentement marketing WhatsApp actif pour ce destinataire."
                 )
             template_name = settings.MARKETING_WHATSAPP_TEMPLATE_NAME.strip()
+            if not settings.MARKETING_WHATSAPP_TEMPLATE_BODY_VARIABLE:
+                raise PublicationValidationError(
+                    "Le modèle WhatsApp doit être configuré avec un paramètre de corps {{1}}."
+                )
             if not template_name:
                 raise PublicationValidationError(
                     "Aucun modèle WhatsApp marketing approuvé n'est configuré."
@@ -166,6 +170,10 @@ class MultichannelPublisher:
                 "template": {
                     "name": template_name,
                     "language": {"code": settings.MARKETING_WHATSAPP_TEMPLATE_LANGUAGE},
+                    "components": [{
+                        "type": "body",
+                        "parameters": [{"type": "text", "text": item.content[:1024]}],
+                    }],
                 },
             }
             headers = {
