@@ -66,3 +66,10 @@ class PublicationFanoutCreate(BaseModel):
     scheduled_at: AwareDatetime
     media_url: str | None = Field(default=None, max_length=2048)
     media_type: Literal["IMAGE"] | None = None
+
+
+class PublicationRetry(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    scheduled_at: AwareDatetime | None = None
+    confirmed_not_published: bool = False
