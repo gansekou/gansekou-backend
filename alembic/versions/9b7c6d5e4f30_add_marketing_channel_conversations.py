@@ -1,7 +1,7 @@
-"""Add non-destructive multichannel marketing conversations.
+""""Add non-destructive multichannel marketing conversations.
 
 Revision ID: 9b7c6d5e4f30
-Revises: f7a8b9c0d1e2
+Revises: a9b8c7d6e5f4
 """
 
 from alembic import op
@@ -10,7 +10,7 @@ from sqlalchemy.dialects import postgresql
 
 
 revision = "9b7c6d5e4f30"
-down_revision = "f7a8b9c0d1e2"
+down_revision = "a9b8c7d6e5f4"
 branch_labels = None
 depends_on = None
 
