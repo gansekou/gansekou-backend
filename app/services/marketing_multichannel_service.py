@@ -660,6 +660,7 @@ async def run_worker(session_factory, stop_event: asyncio.Event) -> None:
                     await ensure_daily_campaigns(db)
                     await ensure_daily_publications(db)
                 await process_due(db)
+                await sync_due_metrics(db)
         except asyncio.CancelledError:
             raise
         except Exception:
