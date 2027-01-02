@@ -212,9 +212,9 @@ async def ensure_daily_campaigns(
             created += 1
 
             logger.info(
-                "[GANSEKOU MARKETING] Créneau %s généré pour %s",
+                "[GANSEKOU MARKETING] Créneau %s généré (focus=%s)",
                 marker,
-                public_class,
+                focus,
             )
 
         except Exception as exc:
