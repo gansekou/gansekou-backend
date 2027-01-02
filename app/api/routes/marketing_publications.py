@@ -159,6 +159,8 @@ def record_marketing_consent(
     db: Session = Depends(get_db),
 ):
     """Store auditable evidence of an explicit WhatsApp marketing opt-in/out."""
+    if not data.evidence:
+        raise HTTPException(422, "La preuve du consentement est obligatoire.")
     if data.idempotency_key:
         existing = db.query(MarketingConsent).filter_by(
             idempotency_key=data.idempotency_key,
