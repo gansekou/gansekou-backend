@@ -4,7 +4,7 @@
 from test_marketing import LLM, Telegram, author_id  # noqa: F401
 
 from collections import Counter
-from datetime import date, datetime, timezone
+from datetime import date, timedelta, timezone
 
 from app.services import marketing_daily_scheduler as scheduler
 
@@ -22,12 +22,12 @@ def test_le_dernier_creneau_est_reserve_a_premium():
 
 def test_rotation_des_classes_est_equilibree_sur_sept_jours():
     counts = Counter(
-        scheduler._class_for_slot(date(2027, 1, 1) + __import__("datetime").timedelta(days=day), slot)
+        scheduler._class_for_slot(date(2027, 1, 1) + timedelta(days=day), slot)
         for day in range(7)
         for slot in range(scheduler.PREMIUM_SLOT_INDEX)
     )
     assert set(counts) == set(scheduler.SCHOOL_CLASSES)
-    assert set(counts.values()) == {2, 3}
+    assert set(counts.values()) == {4}
 
 
 def test_creneaux_utilisent_le_fuseau_du_cameroun():
