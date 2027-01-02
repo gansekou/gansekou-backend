@@ -353,6 +353,148 @@ async def process_due(db: Session) -> int:
 
 
 
+
+METRICS_SYNC_INTERVAL = timedelta(hours=6)
+FACEBOOK_POST_METRICS = (
+    "post_media_view",
+    "post_total_media_view_unique",
+    "post_reactions_by_type_total",
+)
+INSTAGRAM_FEED_METRICS = (
+    "comments",
+    "likes",
+    "reach",
+    "saved",
+    "shares",
+    "total_interactions",
+    "views",
+)
+
+
+def _extract_insight_values(payload: dict) -> dict:
+    """Extract only values actually returned by Meta; never turn missing data into zero."""
+    extracted = {}
+    for metric in payload.get("data") or []:
+        name = metric.get("name")
+        if not name:
+            continue
+        values = metric.get("values") or []
+        value = values[0].get("value") if values else None
+        if value is None and isinstance(metric.get("total_value"), dict):
+            value = metric["total_value"].get("value")
+        if value is not None:
+            extracted[name] = value
+    return extracted
+
+
+async def _sync_one_publication_metrics(db: Session, item: MarketingPublication) -> None:
+    attempted_at = now_utc()
+    values = {}
+    errors = {}
+
+    if item.channel == "FACEBOOK":
+        try:
+            post = await publisher._meta_request(
+                "GET",
+                item.provider_publication_id,
+                params={
+                    "fields": (
+                        "shares,comments.limit(0).summary(true),"
+                        "reactions.limit(0).summary(true)"
+                    )
+                },
+            )
+            shares = post.get("shares") or {}
+            comments = (post.get("comments") or {}).get("summary") or {}
+            reactions = (post.get("reactions") or {}).get("summary") or {}
+            if shares.get("count") is not None:
+                values["shares"] = shares["count"]
+            if comments.get("total_count") is not None:
+                values["comments"] = comments["total_count"]
+            if reactions.get("total_count") is not None:
+                values["reactions"] = reactions["total_count"]
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            errors["post_engagement"] = (str(exc) or type(exc).__name__)[:500]
+
+        try:
+            insights = await publisher._meta_request(
+                "GET",
+                f"{item.provider_publication_id}/insights",
+                params={"metric": ",".join(FACEBOOK_POST_METRICS)},
+            )
+            values.update(_extract_insight_values(insights))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            errors["post_insights"] = (str(exc) or type(exc).__name__)[:500]
+
+    elif item.channel == "INSTAGRAM":
+        try:
+            insights = await publisher._meta_request(
+                "GET",
+                f"{item.provider_publication_id}/insights",
+                params={"metric": ",".join(INSTAGRAM_FEED_METRICS)},
+            )
+            values.update(_extract_insight_values(insights))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            errors["media_insights"] = (str(exc) or type(exc).__name__)[:500]
+
+    metrics = dict(item.metrics or {})
+    meta = dict(metrics.get("meta") or {})
+    previous_values = dict(meta.get("values") or {})
+    previous_values.update(values)
+    meta["platform"] = item.channel
+    meta["values"] = previous_values
+    meta["last_attempt_at"] = attempted_at.isoformat()
+    if values:
+        meta["last_success_at"] = attempted_at.isoformat()
+    meta["status"] = (
+        "FAILED" if errors and not values
+        else "PARTIAL" if errors
+        else "SUCCESS"
+    )
+    meta["errors"] = errors
+    requested = (
+        FACEBOOK_POST_METRICS + ("shares", "comments", "reactions")
+        if item.channel == "FACEBOOK"
+        else INSTAGRAM_FEED_METRICS
+    )
+    meta["not_returned"] = [name for name in requested if name not in values]
+    metrics["meta"] = meta
+    item.metrics = metrics
+    item.last_metrics_sync_at = attempted_at
+    db.commit()
+
+
+async def sync_due_metrics(db: Session, limit: int = 10) -> int:
+    """Refresh published Facebook/Instagram metrics at a conservative six-hour cadence."""
+    cutoff = now_utc() - METRICS_SYNC_INTERVAL
+    due = (
+        db.query(MarketingPublication)
+        .filter(
+            MarketingPublication.status == "PUBLISHED",
+            MarketingPublication.channel.in_(("FACEBOOK", "INSTAGRAM")),
+            MarketingPublication.provider_publication_id.is_not(None),
+            or_(
+                MarketingPublication.last_metrics_sync_at.is_(None),
+                MarketingPublication.last_metrics_sync_at <= cutoff,
+            ),
+        )
+        .order_by(MarketingPublication.last_metrics_sync_at.asc().nullsfirst())
+        .limit(limit)
+        .all()
+    )
+    synced = 0
+    for item in due:
+        await _sync_one_publication_metrics(db, item)
+        synced += 1
+    return synced
+
+
 async def ensure_daily_publications(db: Session) -> int:
     """Fan out today's automatically generated campaigns to enabled channels."""
     if not settings.MARKETING_DAILY_AUTOPUBLISH_ENABLED:
