@@ -295,3 +295,103 @@ def test_cancelled_parent_prevents_scheduled_publication(author_id, monkeypatch)
     assert asyncio.run(run_once()) == 1
     with SessionLocal() as db:
         assert db.get(MarketingPublication, publication_id).status == "CANCELLED"
+
+
+def test_facebook_metrics_sync_persists_engagement_and_insights(author_id, monkeypatch):
+    campaign_id = uuid.uuid4()
+    with SessionLocal() as db:
+        db.add(MarketingCampaign(
+            id=campaign_id, title="facebook metrics " + str(campaign_id),
+            language="fr", destination="@gansekou", status="DRAFT",
+        ))
+        db.flush()
+        publication = MarketingPublication(
+            campaign_id=campaign_id, channel="FACEBOOK",
+            destination="page-test", content="Publication Facebook",
+            scheduled_at=datetime.now(timezone.utc) - timedelta(hours=1),
+            published_at=datetime.now(timezone.utc) - timedelta(hours=1),
+            status="PUBLISHED", provider_publication_id="page_123_post_456",
+        )
+        db.add(publication)
+        db.commit()
+        publication_id = publication.id
+
+    calls = []
+
+    async def fake_meta_request(method, path, **kwargs):
+        calls.append((method, path, kwargs))
+        if path.endswith("/insights"):
+            return {"data": [
+                {"name": "post_media_view", "values": [{"value": 120}]},
+                {"name": "post_total_media_view_unique", "values": [{"value": 95}]},
+                {"name": "post_reactions_by_type_total", "values": [{"value": {"like": 8}}]},
+            ]}
+        return {
+            "shares": {"count": 4},
+            "comments": {"summary": {"total_count": 6}},
+            "reactions": {"summary": {"total_count": 8}},
+        }
+
+    monkeypatch.setattr(multichannel.publisher, "_meta_request", fake_meta_request)
+
+    async def run_once():
+        with SessionLocal() as db:
+            return await multichannel.sync_due_metrics(db)
+
+    assert asyncio.run(run_once()) == 1
+    assert len(calls) == 2
+    with SessionLocal() as db:
+        saved = db.get(MarketingPublication, publication_id)
+        assert saved.metrics["meta"]["status"] == "SUCCESS"
+        assert saved.metrics["meta"]["values"]["shares"] == 4
+        assert saved.metrics["meta"]["values"]["comments"] == 6
+        assert saved.metrics["meta"]["values"]["post_media_view"] == 120
+        assert saved.last_metrics_sync_at is not None
+    assert asyncio.run(run_once()) == 0
+
+
+def test_instagram_metrics_sync_does_not_invent_missing_values(author_id, monkeypatch):
+    campaign_id = uuid.uuid4()
+    with SessionLocal() as db:
+        db.add(MarketingCampaign(
+            id=campaign_id, title="instagram metrics " + str(campaign_id),
+            language="fr", destination="@gansekou", status="DRAFT",
+        ))
+        db.flush()
+        publication = MarketingPublication(
+            campaign_id=campaign_id, channel="INSTAGRAM",
+            destination="page-test", content="Publication Instagram",
+            media_url="https://cdn.example.test/gansekou.jpg",
+            media_type="IMAGE",
+            scheduled_at=datetime.now(timezone.utc) - timedelta(hours=1),
+            published_at=datetime.now(timezone.utc) - timedelta(hours=1),
+            status="PUBLISHED", provider_publication_id="ig_media_789",
+        )
+        db.add(publication)
+        db.commit()
+        publication_id = publication.id
+
+    async def fake_meta_request(method, path, **kwargs):
+        assert path == "ig_media_789/insights"
+        assert "views" in kwargs["params"]["metric"]
+        return {"data": [
+            {"name": "reach", "values": [{"value": 31}]},
+            {"name": "likes", "values": []},
+            {"name": "comments", "values": [{"value": 5}]},
+        ]}
+
+    monkeypatch.setattr(multichannel.publisher, "_meta_request", fake_meta_request)
+
+    async def run_once():
+        with SessionLocal() as db:
+            return await multichannel.sync_due_metrics(db)
+
+    assert asyncio.run(run_once()) == 1
+    with SessionLocal() as db:
+        saved = db.get(MarketingPublication, publication_id)
+        values = saved.metrics["meta"]["values"]
+        assert values["reach"] == 31
+        assert values["comments"] == 5
+        assert "likes" not in values
+        assert "likes" in saved.metrics["meta"]["not_returned"]
+        assert saved.metrics["meta"]["status"] == "PARTIAL"
