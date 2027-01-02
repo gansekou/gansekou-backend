@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     META_PAGE_ACCESS_TOKEN: str = ""
     MARKETING_MESSENGER_ENABLED: bool = False
     MARKETING_INSTAGRAM_ENABLED: bool = False
+    MARKETING_FACEBOOK_ENABLED: bool = False
 
     # PayPal Checkout
     PAYPAL_CLIENT_ID: str = ""
