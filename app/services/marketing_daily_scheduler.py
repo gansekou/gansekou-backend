@@ -169,11 +169,13 @@ async def ensure_daily_campaigns(
             f"Publication Telegram destinée précisément "
             f"aux élèves de {public_class} au Cameroun. "
 
-            f"Utilise uniquement les ressources du catalogue "
-            f"explicitement rattachées à {public_class}. "
+            f"Si le catalogue contient des ressources explicitement "
+            f"rattachées à {public_class}, privilégie une publication "
+            "sur une seule ressource réellement présente. "
 
-            "Présente une seule idée pédagogique utile "
-            "ou une ressource vérifiée. "
+            "Si le catalogue est vide pour cette classe, crée une "
+            "question pédagogique originale avec sa correction, "
+            "sans prétendre qu'elle provient du catalogue GANSEKOU. "
 
             "Ne cite aucun contenu absent des données transmises. "
 
