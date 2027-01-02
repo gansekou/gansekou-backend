@@ -105,6 +105,15 @@ class MultichannelPublisher:
                 raise PublicationValidationError(
                     "Instagram Feed exige une image publique accessible par Meta."
                 )
+            recent_count = db.query(func.count(MarketingPublication.id)).filter(
+                MarketingPublication.channel == "INSTAGRAM",
+                MarketingPublication.status.in_(("PUBLISHED", "PUBLISHING", "SCHEDULED")),
+                MarketingPublication.scheduled_at >= now_utc() - timedelta(hours=24),
+            ).scalar() or 0
+            if recent_count >= 100:
+                raise PublicationValidationError(
+                    "Limite Instagram de 100 publications API sur 24 h atteinte."
+                )
             page = await self._meta_request(
                 "GET", settings.META_PAGE_ID,
                 params={"fields": "instagram_business_account"},
@@ -253,11 +262,26 @@ async def process_due(db: Session) -> int:
             result = await publisher.publish(db, item)
         except httpx.HTTPStatusError as exc:
             response_status = exc.response.status_code if exc.response is not None else 0
-            publication_status = "FAILED" if 400 <= response_status < 500 else "UNCERTAIN"
-            _save_result(
-                db, publication_id, status=publication_status,
-                last_error=(str(exc) or f"Erreur HTTP fournisseur {response_status}")[:1000],
-            )
+            error_text = (str(exc) or f"Erreur HTTP fournisseur {response_status}")[:1000]
+            if response_status == 429 and item.attempt_count < 5:
+                retry_after = 60
+                if exc.response is not None:
+                    try:
+                        retry_after = int(exc.response.headers.get("Retry-After", "60"))
+                    except (TypeError, ValueError):
+                        retry_after = 60
+                retry_after = min(max(retry_after, 30), 3600)
+                _save_result(
+                    db, publication_id, status="SCHEDULED",
+                    scheduled_at=now_utc() + timedelta(seconds=retry_after),
+                    last_error=f"Limite fournisseur (429) : nouvelle tentative dans {retry_after}s.",
+                )
+            else:
+                publication_status = "FAILED" if 400 <= response_status < 500 else "UNCERTAIN"
+                _save_result(
+                    db, publication_id, status=publication_status,
+                    last_error=error_text,
+                )
         except PublicationValidationError as exc:
             _save_result(
                 db, publication_id, status="FAILED", last_error=str(exc)[:1000],
