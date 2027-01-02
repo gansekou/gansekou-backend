@@ -440,7 +440,7 @@ def update_my_whatsapp_marketing_consent(
         external_user_id=phone,
         purpose="MARKETING",
         status=data.status,
-        source="WEB_FORM",
+        source="USER_ACCOUNT",
         evidence={
             "capture": "authenticated_user_preference",
             "user_id": str(current_user.id),
