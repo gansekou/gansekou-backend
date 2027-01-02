@@ -8,11 +8,13 @@ La publication est automatique : ce contrôle remplace une relecture.
 
 import re
 from urllib.parse import urlparse
+from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.models.content import Content
 from app.services.marketing_ai_service import marketing_ai_service
 from app.services.marketing_catalog_service import marketing_catalog_service
 from app.services.marketing_knowledge_service import (
@@ -91,7 +93,16 @@ def collect_data(
             detail="Aucun élément du catalogue à promouvoir pour ce choix.",
         )
 
+    content_ids = [UUID(str(item["id"])) for item in items if item.get("id")]
+    thumbnails = dict(
+        db.query(Content.id, Content.thumbnail_url)
+        .filter(Content.id.in_(content_ids))
+        .all()
+    ) if content_ids else {}
+
     for item in items:
+        if item.get("id"):
+            item["thumbnail_url"] = thumbnails.get(UUID(str(item["id"])))
         # Un prix nul n'est pas une offre à annoncer.
         if not item.get("price_xaf"):
             item.pop("price_xaf", None)
