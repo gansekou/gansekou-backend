@@ -15,6 +15,7 @@ from app.database.session import get_db
 from app.models.marketing_campaign import MarketingCampaign, MarketingChannel
 from app.models.marketing_publication import MarketingConsent, MarketingPublication
 from app.models.user import User
+from app.services.marketing_multichannel_service import is_public_jpeg_url
 from app.schemas.marketing_publication import (
     MarketingConsentCreate, MarketingConsentOut, PublicationCreate, PublicationOut,
     PublicationFanoutCreate, PublicationRetry, MarketingConsentSelfUpdate,
@@ -73,12 +74,9 @@ def create_publication(
         destination = settings.META_PAGE_ID
     else:
         destination = data.destination
+    media_url = data.media_url or campaign.media_url
     if data.channel == "INSTAGRAM":
-        if (
-            not data.media_url
-            or urlparse(data.media_url).scheme != "https"
-            or not urlparse(data.media_url).path.lower().endswith((".jpg", ".jpeg"))
-        ):
+        if not is_public_jpeg_url(media_url):
             raise HTTPException(
                 422, "Instagram exige une URL HTTPS publique pour le média."
             )
@@ -95,8 +93,8 @@ def create_publication(
         channel=data.channel,
         destination=destination,
         content=data.content,
-        media_url=data.media_url,
-        media_type=data.media_type,
+        media_url=media_url,
+        media_type=data.media_type or ("IMAGE" if data.channel == "INSTAGRAM" else None),
         scheduled_at=data.scheduled_at,
         status="SCHEDULED",
     )
@@ -255,11 +253,8 @@ async def adapt_and_schedule_campaign(
         raise HTTPException(409, "La campagne ne contient aucun texte source.")
     if data.scheduled_at <= datetime.now(timezone.utc):
         raise HTTPException(422, "La date de publication doit être future.")
-    if "INSTAGRAM" in data.channels and (
-        not data.media_url
-        or urlparse(data.media_url).scheme != "https"
-        or not urlparse(data.media_url).path.lower().endswith((".jpg", ".jpeg"))
-    ):
+    instagram_media_url = data.media_url or campaign.media_url
+    if "INSTAGRAM" in data.channels and not is_public_jpeg_url(instagram_media_url):
         raise HTTPException(422, "Instagram exige un média public accessible en HTTPS.")
 
     channel_flags = {
@@ -349,7 +344,7 @@ async def adapt_and_schedule_campaign(
                 channel=channel,
                 destination=destination,
                 content=adapted,
-                media_url=data.media_url if channel == "INSTAGRAM" else None,
+                media_url=instagram_media_url if channel == "INSTAGRAM" else None,
                 media_type=data.media_type if channel == "INSTAGRAM" else None,
                 scheduled_at=data.scheduled_at,
                 status="SCHEDULED",
