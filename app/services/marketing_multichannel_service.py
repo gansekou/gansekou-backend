@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models.marketing_publication import MarketingConsent, MarketingPublication
 from app.models.marketing_campaign import MarketingChannel
-from app.services.telegram_marketing_service import telegram_marketing_service
+from app.services.telegram_marketing_service import TelegramSendError, telegram_marketing_service
 
 
 logger = logging.getLogger("uvicorn.error")
@@ -261,6 +261,12 @@ async def process_due(db: Session) -> int:
         publication_id = item.id
         try:
             result = await publisher.publish(db, item)
+        except TelegramSendError as exc:
+            publication_status = "UNCERTAIN" if exc.delivery_uncertain else "FAILED"
+            _save_result(
+                db, publication_id, status=publication_status,
+                last_error=(str(exc) or type(exc).__name__)[:1000],
+            )
         except httpx.HTTPStatusError as exc:
             response_status = exc.response.status_code if exc.response is not None else 0
             error_text = (str(exc) or f"Erreur HTTP fournisseur {response_status}")[:1000]
