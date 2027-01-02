@@ -27,11 +27,11 @@ async def adapt_campaign_copy(source: str, channel: str, language: str) -> str:
     result = result.strip()
 
     source_prices = {
-        re.sub(r"\\D", "", match.group(1) or match.group(2))
+        re.sub(r"\D", "", match.group(1) or match.group(2))
         for match in _PRICE.finditer(source)
     }
     result_prices = {
-        re.sub(r"\\D", "", match.group(1) or match.group(2))
+        re.sub(r"\D", "", match.group(1) or match.group(2))
         for match in _PRICE.finditer(result)
     }
     if not result_prices.issubset(source_prices):
@@ -47,11 +47,11 @@ async def adapt_campaign_copy(source: str, channel: str, language: str) -> str:
         allowed_hosts.update(
             urlparse(url if "://" in url else f"https://{url}").hostname
             for url in re.findall(
-                r"(?:https?://|www\\.|t\\.me/)[^\\s]+", source,
+                r"(?:https?://|www\.|t\.me/)[^\s]+", source,
             )
         )
     for raw_url in re.findall(
-        r"(?:https?://|www\\.|t\\.me/)[^\\s]+|[\\w.-]+\\.(?:com|cm|shop|net|org)(?:/[^\\s]*)?",
+        r"(?:https?://|www\.|t\.me/)[^\s]+|[\w.-]+\\.(?:com|cm|shop|net|org)(?:/[^\s]*)?",
         result,
         flags=re.IGNORECASE,
     ):
