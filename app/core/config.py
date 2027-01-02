@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     WHATSAPP_CLOUD_API_WABA_ID: str = ""
     WHATSAPP_CLOUD_API_APP_SECRET: str = ""
     WHATSAPP_WEBHOOK_VERIFY_TOKEN: str = ""
+    WHATSAPP_CLOUD_API_VERSION: str = "v27.0"
     MARKETING_WHATSAPP_ENABLED: bool = False
 
     # PayPal Checkout
