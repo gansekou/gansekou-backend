@@ -32,8 +32,10 @@ _PRICE = re.compile(
     r"|(?:F\s?CFA|FCFA|XAF)\s*(\d(?:[\d \u00a0\u202f.,]*\d)?)",
     re.IGNORECASE,
 )
-_LINK = re.compile(r"https?://|www\.|t\.me/|\b[\w-]+\.(?:com|cm|shop|net|org)\b",
-                   re.IGNORECASE)
+_LINK = re.compile(
+    r"https?://|www\.|t\.me/|\b[\w-]+\.(?:com|cm|shop|net|org)\b",
+    re.IGNORECASE,
+)
 _CLAIMS = re.compile(
     r"%|\bpromo\w*|\br[ée]ductions?\b|\bremises?\b|\bsoldes?\b|\bdiscounts?\b"
     r"|\boffre limit[ée]e\b|\bgaranti\w*|\bguarantee\w*"
@@ -52,8 +54,8 @@ def collect_data(
     """Données réelles à promouvoir. 422 s'il n'y a rien à annoncer."""
 
     items, plans = [], []
-    
-        if content_id:
+
+    if content_id:
         item = marketing_catalog_service.get_content_by_id(
             db, content_id, language
         )
@@ -84,6 +86,7 @@ def collect_data(
             content_type=None if focus == "NOUVEAUTES" else focus,
             limit=MAX_ITEMS,
         )
+
     if not items and not plans:
         raise HTTPException(
             status_code=422,
@@ -183,7 +186,7 @@ async def generate(
         content_id,
         school_class,
     )
-    
+
     # Ne pas garder de transaction ouverte pendant l'appel à l'IA.
     db.commit()
 
