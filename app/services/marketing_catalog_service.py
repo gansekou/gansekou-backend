@@ -110,6 +110,7 @@ class MarketingCatalogService:
             ),
             "content_type": content.content_type,
             "content_format": content.content_format,
+            "thumbnail_url": content.thumbnail_url,
             "subject": subject_name,
             "price_xaf": content.price_xaf,
             "is_premium": content.is_premium,
