@@ -251,6 +251,13 @@ async def process_due(db: Session) -> int:
         publication_id = item.id
         try:
             result = await publisher.publish(db, item)
+        except httpx.HTTPStatusError as exc:
+            response_status = exc.response.status_code if exc.response is not None else 0
+            publication_status = "FAILED" if 400 <= response_status < 500 else "UNCERTAIN"
+            _save_result(
+                db, publication_id, status=publication_status,
+                last_error=(str(exc) or f"Erreur HTTP fournisseur {response_status}")[:1000],
+            )
         except PublicationValidationError as exc:
             _save_result(
                 db, publication_id, status="FAILED", last_error=str(exc)[:1000],
