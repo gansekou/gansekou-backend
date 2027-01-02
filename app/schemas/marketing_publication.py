@@ -31,6 +31,7 @@ class PublicationOut(BaseModel):
     published_at: datetime | None
     provider_publication_id: str | None
     metrics: dict | None
+    last_metrics_sync_at: datetime | None
     attempt_count: int
     last_error: str | None
     created_at: datetime
