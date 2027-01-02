@@ -57,3 +57,12 @@ class MarketingConsentOut(BaseModel):
     source: str
     evidence: dict | None
     captured_at: datetime
+
+
+class PublicationFanoutCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    channels: list[Literal["TELEGRAM", "FACEBOOK", "INSTAGRAM", "WHATSAPP"]] = Field(min_length=1, max_length=4)
+    scheduled_at: AwareDatetime
+    media_url: str | None = Field(default=None, max_length=2048)
+    media_type: Literal["IMAGE"] | None = None
