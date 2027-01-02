@@ -56,6 +56,8 @@ class Settings(BaseSettings):
     MARKETING_FACEBOOK_ENABLED: bool = False
     # Publication multi-réseaux (indépendant des webhooks de messagerie).
     MARKETING_MULTICHANNEL_AUTOPUBLISH_ENABLED: bool = False
+    MARKETING_WHATSAPP_TEMPLATE_NAME: str = ""
+    MARKETING_WHATSAPP_TEMPLATE_LANGUAGE: str = "fr"
 
     # PayPal Checkout
     PAYPAL_CLIENT_ID: str = ""
