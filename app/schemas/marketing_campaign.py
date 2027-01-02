@@ -14,6 +14,7 @@ class CampaignCreate(_Input):
     content: str | None = Field(default=None, min_length=1, max_length=4096)
     language: Literal["fr", "en"] = "fr"
     destination: str | None = Field(default=None, max_length=100)
+    media_url: str | None = Field(default=None, max_length=2048)
     # Avec un contenu et une date : programmation immédiate.
     scheduled_at: AwareDatetime | None = None
 
@@ -22,6 +23,7 @@ class CampaignUpdate(_Input):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     content: str | None = Field(default=None, min_length=1, max_length=4096)
     language: Literal["fr", "en"] | None = None
+    media_url: str | None = Field(default=None, max_length=2048)
 
 
 class CampaignGenerate(_Input):
