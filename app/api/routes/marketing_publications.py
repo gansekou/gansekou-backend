@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 import re
 from uuid import UUID
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.exc import IntegrityError
@@ -73,7 +74,11 @@ def create_publication(
     else:
         destination = data.destination
     if data.channel == "INSTAGRAM":
-        if not data.media_url or not data.media_url.startswith("https://"):
+        if (
+            not data.media_url
+            or urlparse(data.media_url).scheme != "https"
+            or not urlparse(data.media_url).path.lower().endswith((".jpg", ".jpeg"))
+        ):
             raise HTTPException(
                 422, "Instagram exige une URL HTTPS publique pour le média."
             )
@@ -239,7 +244,9 @@ async def adapt_and_schedule_campaign(
     if data.scheduled_at <= datetime.now(timezone.utc):
         raise HTTPException(422, "La date de publication doit être future.")
     if "INSTAGRAM" in data.channels and (
-        not data.media_url or not data.media_url.startswith("https://")
+        not data.media_url
+        or urlparse(data.media_url).scheme != "https"
+        or not urlparse(data.media_url).path.lower().endswith((".jpg", ".jpeg"))
     ):
         raise HTTPException(422, "Instagram exige un média public accessible en HTTPS.")
 
