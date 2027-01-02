@@ -10,9 +10,11 @@ from app.core.config import settings
 from app.core.security import get_current_user
 from app.database.session import get_db
 from app.models.marketing_campaign import MarketingCampaign
-from app.models.marketing_publication import MarketingPublication
+from app.models.marketing_publication import MarketingConsent, MarketingPublication
 from app.models.user import User
-from app.schemas.marketing_publication import PublicationCreate, PublicationOut
+from app.schemas.marketing_publication import (
+    MarketingConsentCreate, MarketingConsentOut, PublicationCreate, PublicationOut,
+)
 
 
 router = APIRouter()
@@ -42,8 +44,21 @@ def create_publication(
     campaign = db.get(MarketingCampaign, campaign_id)
     if campaign is None:
         raise HTTPException(404, "Campagne introuvable.")
+    if not {
+        "TELEGRAM": settings.MARKETING_TELEGRAM_ENABLED,
+        "FACEBOOK": settings.MARKETING_FACEBOOK_ENABLED,
+        "INSTAGRAM": settings.MARKETING_INSTAGRAM_ENABLED,
+        "WHATSAPP": settings.MARKETING_WHATSAPP_ENABLED,
+    }[data.channel]:
+        raise HTTPException(409, f"Le canal {data.channel} est désactivé.")
     if data.scheduled_at <= datetime.now(timezone.utc):
         raise HTTPException(422, "La date de publication doit être future.")
+    if data.channel == "TELEGRAM" and len(data.content.encode("utf-16-le")) // 2 > 4096:
+        raise HTTPException(422, "Le texte Telegram dépasse 4096 unités UTF-16.")
+    if data.channel == "INSTAGRAM" and len(data.content) > 2200:
+        raise HTTPException(422, "La légende Instagram dépasse 2200 caractères.")
+    if data.channel == "WHATSAPP" and len(data.content) > 1024:
+        raise HTTPException(422, "Le texte WhatsApp dépasse 1024 caractères.")
     if data.channel == "INSTAGRAM":
         if not data.media_url or not data.media_url.startswith("https://"):
             raise HTTPException(
@@ -117,3 +132,62 @@ def publication_status(db: Session = Depends(get_db)):
         },
         "counts": counts,
     }
+
+
+
+@router.post(
+    "/consents",
+    response_model=MarketingConsentOut,
+    status_code=201,
+    dependencies=[Depends(_admin)],
+)
+def record_marketing_consent(
+    data: MarketingConsentCreate,
+    db: Session = Depends(get_db),
+):
+    """Store auditable evidence of an explicit WhatsApp marketing opt-in/out."""
+    if data.idempotency_key:
+        existing = db.query(MarketingConsent).filter_by(
+            idempotency_key=data.idempotency_key,
+        ).first()
+        if existing:
+            return existing
+
+    consent = MarketingConsent(
+        channel="WHATSAPP",
+        external_user_id=data.external_user_id,
+        purpose="MARKETING",
+        status=data.status,
+        source=data.source,
+        idempotency_key=data.idempotency_key,
+        evidence=data.evidence,
+    )
+    db.add(consent)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Cet événement de consentement existe déjà.") from None
+    db.refresh(consent)
+    return consent
+
+
+@router.get(
+    "/consents",
+    response_model=list[MarketingConsentOut],
+    dependencies=[Depends(_admin)],
+)
+def list_marketing_consents(
+    recipient: str | None = Query(default=None, max_length=191),
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
+    query = db.query(MarketingConsent).filter(
+        MarketingConsent.channel == "WHATSAPP",
+        MarketingConsent.purpose == "MARKETING",
+    )
+    if recipient:
+        query = query.filter(MarketingConsent.external_user_id == recipient)
+    return query.order_by(
+        MarketingConsent.captured_at.desc()
+    ).limit(limit).all()
