@@ -26,6 +26,18 @@ METRICS_POLL_SECONDS = 3600
 BATCH_SIZE = 10
 STALE_AFTER = timedelta(minutes=5)
 
+# Facebook Page : trois publications quotidiennes, heure locale de Douala.
+# Telegram conserve indépendamment ses cinq créneaux historiques.
+from zoneinfo import ZoneInfo
+
+DOUALA_TZ = ZoneInfo("Africa/Douala")
+FACEBOOK_DAILY_SLOTS = frozenset({(6, 30), (12, 30), (19, 30)})
+
+
+def is_facebook_daily_slot(scheduled_at: datetime) -> bool:
+    local_time = scheduled_at.astimezone(DOUALA_TZ)
+    return (local_time.hour, local_time.minute) in FACEBOOK_DAILY_SLOTS
+
 
 class PublicationValidationError(RuntimeError):
     """A publication cannot be sent because its data or configuration is invalid."""
@@ -520,7 +532,12 @@ async def ensure_daily_publications(db: Session) -> int:
 
     for campaign in campaigns:
         # Facebook supports text-only Page feed posts.
-        if settings.MARKETING_FACEBOOK_ENABLED and settings.META_PAGE_ID and settings.META_PAGE_ACCESS_TOKEN:
+        if (
+            settings.MARKETING_FACEBOOK_ENABLED
+            and settings.META_PAGE_ID
+            and settings.META_PAGE_ACCESS_TOKEN
+            and is_facebook_daily_slot(campaign.scheduled_at)
+        ):
             exists = db.query(MarketingPublication.id).filter_by(
                 campaign_id=campaign.id,
                 channel="FACEBOOK",
