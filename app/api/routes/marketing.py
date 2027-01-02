@@ -31,6 +31,10 @@ from app.models.marketing_lead import (
     MarketingLead,
     MarketingTelegramUpdate,
 )
+from app.models.marketing_channel import (
+    MarketingChannelLead,
+    MarketingChannelMessage,
+)
 
 from app.models.user import User
 
@@ -45,6 +49,10 @@ from app.schemas.marketing import (
 from app.services.telegram_marketing_service import (
     redact_bot_token,
     telegram_marketing_service,
+)
+
+from app.services.whatsapp_marketing_service import (
+    whatsapp_marketing_service,
 )
 
 from app.services.marketing_catalog_service import (
@@ -128,6 +136,18 @@ def marketing_status(
         ),
 
         "whatsapp_enabled": settings.MARKETING_WHATSAPP_ENABLED,
+
+        "marketing_ai_configured": marketing_ai_service.is_configured(),
+
+        "whatsapp_service_configured": whatsapp_marketing_service.is_configured(),
+
+        "meta_page_configured": whatsapp_marketing_service.is_meta_page_configured(),
+
+        "messenger_enabled": settings.MARKETING_MESSENGER_ENABLED,
+
+        "instagram_enabled": settings.MARKETING_INSTAGRAM_ENABLED,
+
+        "facebook_enabled": settings.MARKETING_FACEBOOK_ENABLED,
     }
 
 
@@ -602,10 +622,11 @@ async def whatsapp_webhook_notification(
         default=None,
         alias="X-Hub-Signature-256",
     ),
+    db: Session = Depends(get_db),
 ):
     """
-    Vérifie la signature SHA-256 de Meta puis accuse réception.
-    Le traitement des messages sera ajouté dans le service WhatsApp.
+    Vérifie la signature Meta, déduplique les événements et traite
+    les messages entrants avec l'intelligence commerciale GANSEKOU.
     """
 
     app_secret = settings.WHATSAPP_CLOUD_API_APP_SECRET
@@ -652,10 +673,24 @@ async def whatsapp_webhook_notification(
             detail="Format de notification WhatsApp invalide.",
         )
 
-    return {
-        "ok": True,
-        "received": True,
-    }
+    try:
+        return await whatsapp_marketing_service.process_webhook_payload(
+            db=db,
+            payload=payload,
+        )
+    except Exception:
+        import logging
+        logging.getLogger("uvicorn.error").exception(
+            "[GANSEKOU WHATSAPP] Webhook processing failed"
+        )
+        # Meta reçoit un accusé de réception après validation de la signature.
+        # Les messages dont le traitement échoue restent marqués pour reprise
+        # lorsqu'un événement identique est livré de nouveau.
+        return {
+            "ok": True,
+            "received": True,
+            "processing_error": True,
+        }
 
 
 # ============================================================
@@ -1260,6 +1295,106 @@ async def telegram_webhook(
         "received": True,
         "assistant_sent": assistant_sent,
     }
+
+# ============================================================
+# BOITE DE RECEPTION MULTICANALE (WHATSAPP / MESSENGER / INSTAGRAM)
+# ============================================================
+
+@router.get("/channels/leads")
+def list_marketing_channel_leads(
+    channel: str = Query(default="WHATSAPP", pattern="^(WHATSAPP|MESSENGER|INSTAGRAM|FACEBOOK)$"),
+    limit: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    require_marketing_admin(current_user)
+    leads = (
+        db.query(MarketingChannelLead)
+        .filter(MarketingChannelLead.channel == channel)
+        .order_by(MarketingChannelLead.last_message_at.desc().nullslast())
+        .limit(limit)
+        .all()
+    )
+    return [
+        {
+            "id": str(lead.id),
+            "channel": lead.channel,
+            "external_user_id": lead.external_user_id,
+            "external_conversation_id": lead.external_conversation_id,
+            "display_name": lead.display_name,
+            "username": lead.username,
+            "language_code": lead.language_code,
+            "status": lead.status,
+            "last_message_at": lead.last_message_at,
+            "created_at": lead.created_at,
+        }
+        for lead in leads
+    ]
+
+
+@router.get("/channels/leads/{lead_id}/messages")
+def get_marketing_channel_messages(
+    lead_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    require_marketing_admin(current_user)
+    lead = (
+        db.query(MarketingChannelLead)
+        .filter(MarketingChannelLead.id == lead_id)
+        .first()
+    )
+    if lead is None:
+        raise HTTPException(status_code=404, detail="Prospect introuvable.")
+
+    messages = (
+        db.query(MarketingChannelMessage)
+        .filter(MarketingChannelMessage.lead_id == lead.id)
+        .order_by(MarketingChannelMessage.received_at.asc())
+        .limit(500)
+        .all()
+    )
+    return [
+        {
+            "id": str(message.id),
+            "channel": message.channel,
+            "provider_message_id": message.provider_message_id,
+            "direction": message.direction,
+            "message_type": message.message_type,
+            "message_text": message.message_text,
+            "delivery_status": message.delivery_status,
+            "received_at": message.received_at,
+        }
+        for message in messages
+    ]
+
+
+@router.patch("/channels/leads/{lead_id}/status")
+def update_marketing_channel_lead_status(
+    lead_id: UUID,
+    data: MarketingLeadStatusUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    require_marketing_admin(current_user)
+    lead = (
+        db.query(MarketingChannelLead)
+        .filter(MarketingChannelLead.id == lead_id)
+        .first()
+    )
+    if lead is None:
+        raise HTTPException(status_code=404, detail="Prospect introuvable.")
+    lead.status = data.status
+    db.commit()
+    db.refresh(lead)
+    return {
+        "id": str(lead.id),
+        "channel": lead.channel,
+        "external_user_id": lead.external_user_id,
+        "display_name": lead.display_name,
+        "status": lead.status,
+    }
+
 
 # ============================================================
 # LISTE DES PROSPECTS
