@@ -147,6 +147,7 @@ def publication_status(db: Session = Depends(get_db)):
             and settings.MARKETING_WHATSAPP_TEMPLATE_BODY_VARIABLE
         ),
         "instagram_media_requirement": "PUBLIC_HTTPS_JPEG",
+        "instagram_default_image_configured": is_public_jpeg_url(settings.MARKETING_INSTAGRAM_DEFAULT_IMAGE_URL),
         "required_permissions": {
             "FACEBOOK": ["pages_manage_posts", "pages_read_engagement", "pages_show_list"],
             "INSTAGRAM": ["instagram_basic", "instagram_content_publish", "pages_read_engagement"],
