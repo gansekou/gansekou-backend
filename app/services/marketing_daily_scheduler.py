@@ -186,7 +186,7 @@ async def ensure_daily_campaigns(
                 "vérifiée. Ne cite aucun contenu absent des données transmises. "
                 "Ne promets jamais la réussite et ne fabrique ni prix ni "
                 "disponibilité. Rédige une publication variée, engageante "
-                "et concise, sans image."
+                "et concise, sans inventer de visuel."
             )
 
         try:
