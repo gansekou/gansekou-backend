@@ -33,6 +33,9 @@ class WhatsAppMarketingService:
             and settings.WHATSAPP_WEBHOOK_VERIFY_TOKEN
         )
 
+    def is_meta_page_configured(self) -> bool:
+        return bool(settings.META_PAGE_ID and settings.META_PAGE_ACCESS_TOKEN)
+
     @staticmethod
     def _message_text(message: dict) -> tuple[str | None, str]:
         kind = message.get("type", "unknown")
@@ -50,81 +53,161 @@ class WhatsAppMarketingService:
     @staticmethod
     def _profile_name(value: dict) -> str | None:
         profile = value.get("profile") or {}
-        name = profile.get("name")
+        name = profile.get("name") or value.get("name") or value.get("username")
         return name.strip()[:200] if isinstance(name, str) and name.strip() else None
 
-    async def send_text(self, recipient: str, text: str) -> dict:
-        if not self.is_configured():
-            raise RuntimeError("WhatsApp Cloud API n'est pas configurée.")
-
+    async def send_text(
+        self, recipient: str, text: str, channel: str = "WHATSAPP",
+    ) -> dict:
         version = settings.WHATSAPP_CLOUD_API_VERSION.strip()
-        url = (
-            f"{self.GRAPH_BASE_URL}/{version}/"
-            f"{settings.WHATSAPP_CLOUD_API_PHONE_NUMBER_ID}/messages"
-        )
-        headers = {
-            "Authorization": f"Bearer {settings.WHATSAPP_CLOUD_API_ACCESS_TOKEN}",
-            "Content-Type": "application/json",
-        }
-        payload = {
-            "messaging_product": "whatsapp",
-            "recipient_type": "individual",
-            "to": recipient,
-            "type": "text",
-            "text": {"preview_url": False, "body": text[:4096]},
-        }
+
+        if channel == "WHATSAPP":
+            if not self.is_configured():
+                raise RuntimeError("WhatsApp Cloud API n'est pas configurée.")
+            url = (
+                f"{self.GRAPH_BASE_URL}/{version}/"
+                f"{settings.WHATSAPP_CLOUD_API_PHONE_NUMBER_ID}/messages"
+            )
+            headers = {
+                "Authorization": f"Bearer {settings.WHATSAPP_CLOUD_API_ACCESS_TOKEN}",
+                "Content-Type": "application/json",
+            }
+            payload = {
+                "messaging_product": "whatsapp",
+                "recipient_type": "individual",
+                "to": recipient,
+                "type": "text",
+                "text": {"preview_url": False, "body": text[:4096]},
+            }
+        elif channel in {"MESSENGER", "INSTAGRAM"}:
+            if not self.is_meta_page_configured():
+                raise RuntimeError("Les identifiants Meta Page ne sont pas configurés.")
+            url = (
+                f"{self.GRAPH_BASE_URL}/{version}/"
+                f"{settings.META_PAGE_ID}/messages"
+            )
+            headers = {
+                "Authorization": f"Bearer {settings.META_PAGE_ACCESS_TOKEN}",
+                "Content-Type": "application/json",
+            }
+            payload = {
+                "recipient": {"id": recipient},
+                "messaging_type": "RESPONSE",
+                "message": {"text": text[:2000]},
+            }
+        else:
+            raise ValueError(f"Canal Meta non pris en charge : {channel}")
 
         async with httpx.AsyncClient(timeout=25.0) as client:
             response = await client.post(url, headers=headers, json=payload)
             if response.is_error:
                 logger.error(
-                    "[GANSEKOU WHATSAPP] Meta send failed: status=%s body=%s",
-                    response.status_code, response.text[:1000],
+                    "[GANSEKOU %s] Meta send failed: status=%s body=%s",
+                    channel, response.status_code, response.text[:1000],
                 )
             response.raise_for_status()
             return response.json()
 
     async def process_webhook_payload(self, db: Session, payload: dict) -> dict:
-        if not settings.MARKETING_WHATSAPP_ENABLED:
-            return {"ok": True, "received": True, "marketing_disabled": True}
-
-        if payload.get("object") != "whatsapp_business_account":
-            return {"ok": True, "ignored": "unsupported_object"}
-
+        object_type = payload.get("object")
         processed = 0
         duplicates = 0
         ignored = 0
 
-        for entry in payload.get("entry") or []:
-            for change in entry.get("changes") or []:
-                value = change.get("value") or {}
-                metadata = value.get("metadata") or {}
-                phone_id = metadata.get("phone_number_id")
-                if (
-                    phone_id
-                    and str(phone_id) != str(settings.WHATSAPP_CLOUD_API_PHONE_NUMBER_ID)
-                ):
-                    ignored += 1
-                    continue
+        if object_type == "whatsapp_business_account":
+            if not settings.MARKETING_WHATSAPP_ENABLED:
+                return {"ok": True, "received": True, "marketing_disabled": True}
 
-                contacts = {
-                    str(item.get("wa_id")): item
-                    for item in (value.get("contacts") or [])
-                    if item.get("wa_id")
+            for entry in payload.get("entry") or []:
+                for change in entry.get("changes") or []:
+                    value = change.get("value") or {}
+                    metadata = value.get("metadata") or {}
+                    phone_id = metadata.get("phone_number_id")
+                    if (
+                        phone_id
+                        and str(phone_id) != str(settings.WHATSAPP_CLOUD_API_PHONE_NUMBER_ID)
+                    ):
+                        ignored += 1
+                        continue
+
+                    contacts = {
+                        str(item.get("wa_id")): item
+                        for item in (value.get("contacts") or [])
+                        if item.get("wa_id")
+                    }
+                    for message in value.get("messages") or []:
+                        text, message_type = self._message_text(message)
+                        outcome = await self._process_inbound(
+                            db=db,
+                            channel="WHATSAPP",
+                            sender=message.get("from"),
+                            provider_id=message.get("id"),
+                            text=text,
+                            message_type=message_type,
+                            contact=contacts.get(str(message.get("from")), {}),
+                            raw_payload=message,
+                        )
+                        processed += outcome == "processed"
+                        duplicates += outcome == "duplicate"
+                        ignored += outcome == "ignored"
+
+        elif object_type in {"page", "instagram"}:
+            channel = "MESSENGER" if object_type == "page" else "INSTAGRAM"
+            enabled = (
+                settings.MARKETING_MESSENGER_ENABLED
+                if channel == "MESSENGER"
+                else settings.MARKETING_INSTAGRAM_ENABLED
+            )
+            if not enabled:
+                return {
+                    "ok": True, "received": True,
+                    "channel": channel, "marketing_disabled": True,
+                }
+            if not self.is_meta_page_configured():
+                return {
+                    "ok": True, "received": True,
+                    "channel": channel, "configuration_missing": True,
                 }
 
-                for message in value.get("messages") or []:
+            for entry in payload.get("entry") or []:
+                events = list(entry.get("messaging") or [])
+                if channel == "INSTAGRAM":
+                    for change in entry.get("changes") or []:
+                        if change.get("field") == "messages":
+                            events.append(change.get("value") or {})
+
+                for event in events:
+                    message = event.get("message") or {}
+                    if message.get("is_echo") or event.get("is_self"):
+                        ignored += 1
+                        continue
+
+                    sender_data = event.get("sender") or {}
+                    sender = sender_data.get("id")
+                    provider_id = message.get("mid") or event.get("mid")
+                    text = message.get("text")
+                    message_type = "text" if isinstance(text, str) else "unsupported"
+
+                    postback = event.get("postback") or {}
+                    if not text and postback:
+                        text = postback.get("title") or postback.get("payload")
+                        message_type = "postback"
+
                     outcome = await self._process_inbound(
                         db=db,
-                        message=message,
-                        contact=contacts.get(str(message.get("from")), {}),
+                        channel=channel,
+                        sender=sender,
+                        provider_id=provider_id,
+                        text=text,
+                        message_type=message_type,
+                        contact=sender_data,
+                        raw_payload=event,
                     )
-                    if outcome == "processed":
-                        processed += 1
-                    elif outcome == "duplicate":
-                        duplicates += 1
-                    else:
-                        ignored += 1
+                    processed += outcome == "processed"
+                    duplicates += outcome == "duplicate"
+                    ignored += outcome == "ignored"
+        else:
+            return {"ok": True, "ignored": "unsupported_object"}
 
         return {
             "ok": True,
@@ -135,16 +218,22 @@ class WhatsAppMarketingService:
         }
 
     async def _process_inbound(
-        self, db: Session, message: dict, contact: dict,
+        self,
+        db: Session,
+        channel: str,
+        sender: str | None,
+        provider_id: str | None,
+        text: str | None,
+        message_type: str,
+        contact: dict,
+        raw_payload: dict,
     ) -> str:
-        provider_id = message.get("id")
-        sender = message.get("from")
         if not isinstance(provider_id, str) or not isinstance(sender, str):
             return "ignored"
 
         existing = (
             db.query(MarketingChannelMessage)
-            .filter_by(channel=self.CHANNEL, provider_message_id=provider_id)
+            .filter_by(channel=channel, provider_message_id=provider_id)
             .first()
         )
         if existing:
@@ -152,10 +241,8 @@ class WhatsAppMarketingService:
                 return "duplicate"
             if existing.delivery_status == "IGNORED":
                 return "ignored"
-            # Reprise après interruption ou erreur de traitement précédente.
             inbound = existing
             lead = existing.lead
-            text, message_type = self._message_text(message)
             if not isinstance(text, str) or not text.strip():
                 inbound.delivery_status = "IGNORED"
                 db.commit()
@@ -165,38 +252,39 @@ class WhatsAppMarketingService:
                 return "processed"
             except Exception:
                 db.rollback()
-                logger.exception("[GANSEKOU WHATSAPP] Retry processing failed")
+                logger.exception("[GANSEKOU %s] Retry processing failed", channel)
                 return "ignored"
 
-        text, message_type = self._message_text(message)
         lead = (
             db.query(MarketingChannelLead)
-            .filter_by(channel=self.CHANNEL, external_user_id=sender)
+            .filter_by(channel=channel, external_user_id=sender)
             .first()
         )
         if lead is None:
             lead = MarketingChannelLead(
-                channel=self.CHANNEL,
+                channel=channel,
                 external_user_id=sender,
                 external_conversation_id=sender,
                 display_name=self._profile_name(contact),
+                username=contact.get("username"),
                 status="NEW",
             )
             db.add(lead)
             db.flush()
         else:
             lead.display_name = self._profile_name(contact) or lead.display_name
+            lead.username = contact.get("username") or lead.username
 
         lead.last_message_at = datetime.now(timezone.utc)
         inbound = MarketingChannelMessage(
-            channel=self.CHANNEL,
+            channel=channel,
             provider_message_id=provider_id,
             lead=lead,
             direction="INBOUND",
             message_type=message_type,
             message_text=text,
             delivery_status="RECEIVED",
-            payload=message,
+            payload=raw_payload,
         )
         db.add(inbound)
         try:
@@ -215,7 +303,7 @@ class WhatsAppMarketingService:
             return "processed"
         except Exception:
             db.rollback()
-            logger.exception("[GANSEKOU WHATSAPP] Message processing failed")
+            logger.exception("[GANSEKOU %s] Message processing failed", channel)
             return "ignored"
 
     async def _answer_text_message(
@@ -358,9 +446,15 @@ class WhatsAppMarketingService:
         sent = False
         provider_reply_id = None
         try:
-            result = await self.send_text(lead.external_user_id, reply)
+            result = await self.send_text(
+                lead.external_user_id, reply, channel=lead.channel,
+            )
             messages = result.get("messages") or []
-            provider_reply_id = messages[0].get("id") if messages else None
+            provider_reply_id = (
+                messages[0].get("id")
+                if messages
+                else result.get("message_id")
+            )
             sent = bool(provider_reply_id)
         except Exception:
             logger.exception("[GANSEKOU WHATSAPP] Reply send failed for lead=%s", lead.id)
@@ -372,7 +466,7 @@ class WhatsAppMarketingService:
         }
         inbound.delivery_status = "PROCESSED"
         db.add(MarketingChannelMessage(
-            channel=self.CHANNEL,
+            channel=lead.channel,
             provider_message_id=provider_reply_id or f"local:{inbound.id}",
             lead=lead,
             direction="OUTBOUND",
