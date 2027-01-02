@@ -4,6 +4,7 @@ from uuid import UUID
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+import httpx
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy import func, select
@@ -15,7 +16,7 @@ from app.database.session import get_db
 from app.models.marketing_campaign import MarketingCampaign, MarketingChannel
 from app.models.marketing_publication import MarketingConsent, MarketingPublication
 from app.models.user import User
-from app.services.marketing_multichannel_service import is_public_jpeg_url
+from app.services.marketing_multichannel_service import is_public_jpeg_url, publisher
 from app.schemas.marketing_publication import (
     MarketingConsentCreate, MarketingConsentOut, PublicationCreate, PublicationOut,
     PublicationFanoutCreate, PublicationRetry, MarketingConsentSelfUpdate,
@@ -28,6 +29,37 @@ router = APIRouter()
 def _admin(current_user: User = Depends(get_current_user)) -> User:
     require_marketing_admin(current_user)
     return current_user
+
+
+@router.get("/meta/connection", dependencies=[Depends(_admin)])
+async def check_meta_page_connection():
+    """Verify the configured Page Access Token without exposing the token."""
+    if not settings.META_PAGE_ID or not settings.META_PAGE_ACCESS_TOKEN:
+        raise HTTPException(503, "META_PAGE_ID ou META_PAGE_ACCESS_TOKEN manquant dans Railway.")
+    try:
+        identity = await publisher._meta_request(
+            "GET", "me", params={"fields": "id,name"},
+        )
+    except httpx.HTTPStatusError:
+        raise HTTPException(
+            502,
+            "Meta a refusé le Page Access Token. Vérifiez sa validité et les autorisations de la Page.",
+        ) from None
+    except httpx.RequestError:
+        raise HTTPException(503, "Meta est momentanément inaccessible. Réessayez plus tard.") from None
+
+    returned_page_id = str(identity.get("id") or "")
+    if returned_page_id != str(settings.META_PAGE_ID):
+        raise HTTPException(
+            409,
+            "Le jeton Meta est valide, mais il ne correspond pas au META_PAGE_ID configuré.",
+        )
+    return {
+        "status": "connected",
+        "page_id": returned_page_id,
+        "page_name": identity.get("name"),
+        "token_exposed": False,
+    }
 
 
 @router.post(
