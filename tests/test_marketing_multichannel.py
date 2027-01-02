@@ -262,3 +262,36 @@ def test_channel_copy_rejects_unverified_prices_claims_and_links(author_id, monk
     monkeypatch.setattr(marketing_ai_service, "adapt_campaign", bad_link)
     with pytest.raises(ValueError):
         asyncio.run(adapt_campaign_copy(source, "FACEBOOK", "fr"))
+
+
+def test_cancelled_parent_prevents_scheduled_publication(author_id, monkeypatch):
+    campaign_id = uuid.uuid4()
+    with SessionLocal() as db:
+        campaign = MarketingCampaign(
+            id=campaign_id, title="cancelled campaign " + str(campaign_id),
+            language="fr", destination="@gansekou", status="CANCELLED",
+        )
+        db.add(campaign)
+        db.flush()
+        publication = MarketingPublication(
+            campaign_id=campaign_id, channel="FACEBOOK",
+            destination="page-test", content="Ne doit pas partir",
+            scheduled_at=datetime.now(timezone.utc) - timedelta(seconds=1),
+            status="SCHEDULED",
+        )
+        db.add(publication)
+        db.commit()
+        publication_id = publication.id
+
+    async def must_not_publish(*args, **kwargs):
+        raise AssertionError("Une campagne annulée ne doit jamais être diffusée.")
+
+    monkeypatch.setattr(multichannel.publisher, "publish", must_not_publish)
+
+    async def run_once():
+        with SessionLocal() as db:
+            return await multichannel.process_due(db)
+
+    assert asyncio.run(run_once()) == 1
+    with SessionLocal() as db:
+        assert db.get(MarketingPublication, publication_id).status == "CANCELLED"
