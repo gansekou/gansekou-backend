@@ -150,3 +150,35 @@ def test_whatsapp_stop_keyword_revokes_marketing_consent(author_id, monkeypatch)
         assert outcome == "processed"
         assert not multichannel.whatsapp_marketing_consent(db, recipient)
         assert sent and sent[0][0] == recipient
+
+
+def test_campaign_generation_returns_matching_public_jpeg(author_id, monkeypatch):
+    from app.models.content import Content
+    from app.services.marketing_ai_service import marketing_ai_service
+    from app.services.marketing_campaign_content import generate_with_media
+
+    with SessionLocal() as db:
+        content = (
+            db.query(Content)
+            .filter(Content.status == "APPROVED", Content.content_type == "COURS")
+            .first()
+        )
+        assert content is not None
+        content.thumbnail_url = "https://cdn.example.test/gansekou-course.jpg"
+        content_id = content.id
+        db.commit()
+
+        async def fake_generate(*args, **kwargs):
+            return "Un cours de mathématiques à découvrir."
+
+        monkeypatch.setattr(marketing_ai_service, "generate_campaign", fake_generate)
+        try:
+            text, media_url = asyncio.run(generate_with_media(
+                db, focus="COURS", content_id=content_id, prefer_media=True,
+            ))
+            assert "cours de mathématiques" in text.lower()
+            assert media_url == "https://cdn.example.test/gansekou-course.jpg"
+        finally:
+            content = db.get(Content, content_id)
+            content.thumbnail_url = None
+            db.commit()
