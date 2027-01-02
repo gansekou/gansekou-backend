@@ -34,3 +34,26 @@ class PublicationOut(BaseModel):
     attempt_count: int
     last_error: str | None
     created_at: datetime
+
+
+class MarketingConsentCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    external_user_id: str = Field(min_length=8, max_length=191)
+    status: Literal["GRANTED", "REVOKED"]
+    source: Literal["WEB_FORM", "WHATSAPP_KEYWORD", "IMPORT", "ADMIN"]
+    evidence: dict = Field(min_length=1)
+    idempotency_key: str | None = Field(default=None, max_length=191)
+
+
+class MarketingConsentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    channel: str
+    external_user_id: str
+    purpose: str
+    status: str
+    source: str
+    evidence: dict | None
+    captured_at: datetime
