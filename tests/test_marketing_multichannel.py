@@ -229,3 +229,36 @@ def test_whatsapp_webhook_updates_campaign_delivery_receipt(author_id, monkeypat
         db.refresh(db.get(MarketingPublication, publication_id))
         saved = db.get(MarketingPublication, publication_id)
         assert saved.metrics["whatsapp_delivery"]["status"] == "read"
+
+
+def test_channel_copy_rejects_unverified_prices_claims_and_links(author_id, monkeypatch):
+    from app.services.marketing_ai_service import marketing_ai_service
+    from app.services.marketing_channel_content import adapt_campaign_copy
+    from app.services.marketing_subscription_service import marketing_subscription_service
+
+    source = (
+        "Formule GANSEKOU Premium à 1500 FCFA. "
+        + marketing_subscription_service.SUBSCRIPTION_URL
+        + " https://t.me/GansekouAIMarketingBot"
+    )
+
+    async def valid_copy(**kwargs):
+        return f"Découvrez Premium à 1 500 FCFA. {marketing_subscription_service.SUBSCRIPTION_URL}"
+
+    monkeypatch.setattr(marketing_ai_service, "adapt_campaign", valid_copy)
+    result = asyncio.run(adapt_campaign_copy(source, "FACEBOOK", "fr"))
+    assert "1 500 FCFA" in result
+
+    async def invented_copy(**kwargs):
+        return "Promotion spéciale : Premium à 900 FCFA. https://app.gansekou.com/subscription"
+
+    monkeypatch.setattr(marketing_ai_service, "adapt_campaign", invented_copy)
+    with pytest.raises(ValueError):
+        asyncio.run(adapt_campaign_copy(source, "FACEBOOK", "fr"))
+
+    async def bad_link(**kwargs):
+        return "Découvrez Premium. https://example.invalid/offre"
+
+    monkeypatch.setattr(marketing_ai_service, "adapt_campaign", bad_link)
+    with pytest.raises(ValueError):
+        asyncio.run(adapt_campaign_copy(source, "FACEBOOK", "fr"))
