@@ -38,7 +38,8 @@ SCHOOL_CLASSES = (
     "Troisième",
 )
 
-SLOT_GRACE = timedelta(minutes=60)
+SLOT_GRACE = timedelta(hours=24)
+CATCHUP_INTERVAL = timedelta(minutes=30)
 RESERVATION_TIMEOUT = timedelta(minutes=15)
 GENERATION_RETRY_DELAY = timedelta(minutes=5)
 MAX_GENERATION_ATTEMPTS = 3
@@ -61,6 +62,37 @@ def _class_for_slot(day, slot_index):
         (offset * len(SLOTS) + slot_index)
         % len(SCHOOL_CLASSES)
     ]
+
+
+def _scheduled_at_for_slot(db: Session, day, slot_local, now: datetime, marker: str):
+    """Échelonne les créneaux récupérés après une interruption."""
+    slot_utc = slot_local.astimezone(timezone.utc)
+    if now - slot_utc <= timedelta(minutes=60):
+        return slot_utc
+
+    day_prefix = f"AUTO_TG:{day:%Y%m%d}:%"
+    previous = (
+        db.query(MarketingCampaign)
+        .filter(
+            MarketingCampaign.title.like(day_prefix),
+            MarketingCampaign.title != marker,
+            MarketingCampaign.status.in_(("SCHEDULED", "SENDING", "SENT", "UNCERTAIN")),
+        )
+        .order_by(MarketingCampaign.scheduled_at.desc().nullslast())
+        .first()
+    )
+
+    previous_at = None
+    if previous:
+        previous_at = previous.scheduled_at or previous.sent_at
+
+    candidate = now
+    if previous_at:
+        if previous_at.tzinfo is None:
+            previous_at = previous_at.replace(tzinfo=timezone.utc)
+        candidate = max(candidate, previous_at + CATCHUP_INTERVAL)
+
+    return candidate
 
 
 async def ensure_daily_campaigns(
@@ -116,6 +148,7 @@ async def ensure_daily_campaigns(
         retry_stale_draft = bool(
             campaign
             and campaign.status == "DRAFT"
+            and campaign.attempt_count < MAX_GENERATION_ATTEMPTS
             and campaign.claimed_at
             and campaign.claimed_at
             < now - RESERVATION_TIMEOUT
@@ -198,8 +231,12 @@ async def ensure_daily_campaigns(
             campaign.content = generated
             campaign.content_hash = content_hash(generated)
             campaign.status = "SCHEDULED"
-            campaign.scheduled_at = (
-                slot_local.astimezone(timezone.utc)
+            campaign.scheduled_at = _scheduled_at_for_slot(
+                db,
+                local_now.date(),
+                slot_local,
+                now,
+                marker,
             )
             campaign.claimed_at = None
             campaign.last_error = None
