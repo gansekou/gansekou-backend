@@ -43,6 +43,7 @@ CATCHUP_INTERVAL = timedelta(minutes=30)
 RESERVATION_TIMEOUT = timedelta(minutes=15)
 GENERATION_RETRY_DELAY = timedelta(minutes=5)
 MAX_GENERATION_ATTEMPTS = 3
+PREMIUM_SLOT_INDEX = 4
 
 LOCK_ID = 731904205
 
@@ -108,23 +109,17 @@ async def ensure_daily_campaigns(
 
     created = 0
 
-    for index, (hour, minute) in enumerate(SLOTS):
+    # Récupère aussi les créneaux de la veille après un redémarrage autour de minuit.
+    for day in (local_now.date() - timedelta(days=1), local_now.date()):
+        for index, (hour, minute) in enumerate(SLOTS):
 
-        slot_local = _slot_datetime(
-            local_now.date(),
-            hour,
-            minute,
-        )
+            slot_local = _slot_datetime(day, hour, minute)
+            age = local_now - slot_local
 
-        age = local_now - slot_local
+            if age < timedelta(0) or age > SLOT_GRACE:
+                continue
 
-        if age < timedelta(0) or age > SLOT_GRACE:
-            continue
-
-        marker = (
-            f"AUTO_TG:{local_now:%Y%m%d}:"
-            f"{hour:02d}{minute:02d}"
-        )
+            marker = f"AUTO_TG:{day:%Y%m%d}:{hour:02d}{minute:02d}"
 
         # Protection contre plusieurs workers Railway.
         locked = db.execute(
@@ -164,10 +159,23 @@ async def ensure_daily_campaigns(
             < now - GENERATION_RETRY_DELAY
         )
 
-        if campaign and not (
-            retry_stale_draft
-            or retry_failed_generation
+        if (
+            campaign
+            and campaign.status == "DRAFT"
+            and campaign.attempt_count >= MAX_GENERATION_ATTEMPTS
+            and campaign.claimed_at
+            and campaign.claimed_at < now - RESERVATION_TIMEOUT
         ):
+            campaign.status = "FAILED"
+            campaign.claimed_at = None
+            campaign.last_error = (
+                "Génération abandonnée après "
+                f"{MAX_GENERATION_ATTEMPTS} tentatives."
+            )
+            db.commit()
+            continue
+
+        if campaign and not (retry_stale_draft or retry_failed_generation):
             db.commit()
             continue
 
@@ -191,38 +199,39 @@ async def ensure_daily_campaigns(
         db.commit()
         db.refresh(campaign)
 
-        school_class = _class_for_slot(
-            local_now.date(),
-            index,
-        )
+        is_premium_slot = index == PREMIUM_SLOT_INDEX
+        school_class = None if is_premium_slot else _class_for_slot(day, index)
 
-        public_class = school_class.replace("A4", "A")
-
-        instructions = (
-            f"Publication Telegram destinée précisément "
-            f"aux élèves de {public_class} au Cameroun. "
-
-            f"Si le catalogue contient des ressources explicitement "
-            f"rattachées à {public_class}, privilégie une publication "
-            "sur une seule ressource réellement présente. "
-
-            "Si le catalogue est vide pour cette classe, crée une "
-            "question pédagogique originale avec sa correction, "
-            "sans prétendre qu'elle provient du catalogue GANSEKOU. "
-
-            "Ne cite aucun contenu absent des données transmises. "
-
-            "Ne promets jamais la réussite et ne fabrique "
-            "ni prix ni disponibilité. "
-
-            "Rédige une publication variée, engageante "
-            "et concise, sans image."
-        )
+        if is_premium_slot:
+            focus = "PREMIUM"
+            public_class = "Premium"
+            instructions = (
+                "Publication quotidienne de découverte des abonnements GANSEKOU Premium. "
+                "Présente uniquement les formules et tarifs réellement présents dans "
+                "les données. Explique sobrement l'intérêt de Premium pour les élèves, "
+                "sans promesse de réussite, fausse réduction ou urgence artificielle. "
+                "Invite à consulter les formules via le lien ajouté automatiquement. "
+                "Texte court, varié, adapté aux élèves du Cameroun, sans image."
+            )
+        else:
+            focus = "NOUVEAUTES"
+            public_class = school_class.replace("A4", "A")
+            instructions = (
+                f"Publication Telegram destinée précisément aux élèves de {public_class} "
+                "au Cameroun. Si le catalogue contient des ressources explicitement "
+                f"rattachées à {public_class}, privilégie une publication sur une seule "
+                "ressource réellement présente. Si le catalogue est vide pour cette "
+                "classe, crée une question pédagogique originale avec sa correction, "
+                "sans prétendre qu'elle provient du catalogue GANSEKOU. Ne cite aucun "
+                "contenu absent des données transmises. Ne promets jamais la réussite "
+                "et ne fabrique ni prix ni disponibilité. Publication variée, engageante "
+                "et concise, sans image."
+            )
 
         try:
             generated = await marketing_campaign_content.generate(
                 db,
-                focus="NOUVEAUTES",
+                focus=focus,
                 language="fr",
                 instructions=instructions,
                 school_class=school_class,
