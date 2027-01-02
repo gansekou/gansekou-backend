@@ -73,3 +73,10 @@ class PublicationRetry(BaseModel):
 
     scheduled_at: AwareDatetime | None = None
     confirmed_not_published: bool = False
+
+
+class MarketingConsentSelfUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    status: Literal["GRANTED", "REVOKED"]
+    consent_text_version: str = Field(min_length=1, max_length=40)
