@@ -16,7 +16,7 @@ from app.models.marketing_publication import MarketingConsent, MarketingPublicat
 from app.models.user import User
 from app.schemas.marketing_publication import (
     MarketingConsentCreate, MarketingConsentOut, PublicationCreate, PublicationOut,
-    PublicationFanoutCreate, PublicationRetry,
+    PublicationFanoutCreate, PublicationRetry, MarketingConsentSelfUpdate,
 )
 
 
@@ -396,3 +396,40 @@ def retry_publication(
     db.commit()
     db.refresh(publication)
     return publication
+
+
+
+@router.post(
+    "/consents/me",
+    response_model=MarketingConsentOut,
+    status_code=201,
+)
+def update_my_whatsapp_marketing_consent(
+    data: MarketingConsentSelfUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Capture opt-in/out against the authenticated account's own phone."""
+    phone = re.sub(r"\\D", "", current_user.phone or "")
+    if not re.fullmatch(r"[1-9][0-9]{7,14}", phone):
+        raise HTTPException(
+            409,
+            "Ajoutez d'abord un numéro WhatsApp valide à votre profil GANSEKOU.",
+        )
+    consent = MarketingConsent(
+        channel="WHATSAPP",
+        external_user_id=phone,
+        purpose="MARKETING",
+        status=data.status,
+        source="WEB_FORM",
+        evidence={
+            "capture": "authenticated_user_preference",
+            "user_id": str(current_user.id),
+            "consent_text_version": data.consent_text_version,
+            "checked": data.status == "GRANTED",
+        },
+    )
+    db.add(consent)
+    db.commit()
+    db.refresh(consent)
+    return consent
