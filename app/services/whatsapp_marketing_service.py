@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models.marketing_publication import MarketingConsent
+from app.models.marketing_publication import MarketingConsent, MarketingPublication
 from app.models.marketing_channel import (
     MarketingChannelLead,
     MarketingChannelMessage,
@@ -123,6 +123,7 @@ class WhatsAppMarketingService:
         processed = 0
         duplicates = 0
         ignored = 0
+        status_updates = 0
 
         if object_type == "whatsapp_business_account":
             if not settings.MARKETING_WHATSAPP_ENABLED:
@@ -139,6 +140,45 @@ class WhatsAppMarketingService:
                     ):
                         ignored += 1
                         continue
+
+                    for delivery in value.get("statuses") or []:
+                        provider_id = delivery.get("id")
+                        delivery_status = delivery.get("status")
+                        if not provider_id or delivery_status not in {
+                            "sent", "delivered", "read", "failed",
+                        }:
+                            ignored += 1
+                            continue
+                        publication = (
+                            db.query(MarketingPublication)
+                            .filter_by(
+                                channel="WHATSAPP",
+                                provider_publication_id=provider_id,
+                            )
+                            .first()
+                        )
+                        if publication is None:
+                            ignored += 1
+                            continue
+                        metrics = dict(publication.metrics or {})
+                        receipt = dict(metrics.get("whatsapp_delivery") or {})
+                        receipt["status"] = delivery_status
+                        timestamp = delivery.get("timestamp")
+                        if timestamp:
+                            try:
+                                receipt[f"{delivery_status}_at"] = datetime.fromtimestamp(
+                                    int(timestamp), timezone.utc,
+                                ).isoformat()
+                            except (TypeError, ValueError, OverflowError):
+                                pass
+                        if delivery.get("errors"):
+                            receipt["errors"] = delivery["errors"]
+                        if delivery.get("conversation"):
+                            receipt["conversation"] = delivery["conversation"]
+                        metrics["whatsapp_delivery"] = receipt
+                        publication.metrics = metrics
+                        db.commit()
+                        status_updates += 1
 
                     contacts = {
                         str(item.get("wa_id")): item
@@ -264,6 +304,7 @@ class WhatsAppMarketingService:
             "processed": processed,
             "duplicates": duplicates,
             "ignored": ignored,
+            "status_updates": status_updates,
         }
 
     async def _handle_whatsapp_opt_out(
