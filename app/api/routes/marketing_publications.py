@@ -410,7 +410,7 @@ def update_my_whatsapp_marketing_consent(
     db: Session = Depends(get_db),
 ):
     """Capture opt-in/out against the authenticated account's own phone."""
-    phone = re.sub(r"\\D", "", current_user.phone or "")
+    phone = re.sub(r"\D", "", current_user.phone or "")
     if not re.fullmatch(r"[1-9][0-9]{7,14}", phone):
         raise HTTPException(
             409,
