@@ -118,10 +118,7 @@ class MultichannelPublisher:
                 "caption": item.content,
                 "image_url": item.media_url,
             }
-            if (item.media_type or "IMAGE").upper() == "VIDEO":
-                media_payload["media_type"] = "VIDEO"
-                media_payload["video_url"] = media_payload.pop("image_url")
-            elif (item.media_type or "IMAGE").upper() != "IMAGE":
+            if (item.media_type or "IMAGE").upper() != "IMAGE":
                 raise PublicationValidationError(
                     "Instagram accepte ici uniquement les médias IMAGE ou VIDEO."
                 )
@@ -351,7 +348,7 @@ async def ensure_daily_publications(db: Session) -> int:
                 campaign_id=campaign.id, channel="INSTAGRAM",
             ).first()
             if not exists:
-                logger.info(
+                logger.debug(
                     "[GANSEKOU MARKETING] Instagram skipped campaign=%s: "
                     "no verified public media asset is attached.",
                     campaign.id,
