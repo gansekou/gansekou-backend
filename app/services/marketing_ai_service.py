@@ -339,6 +339,63 @@ RÈGLES :
             max_tokens=500,
         )
 
+
+    async def adapt_campaign(
+        self,
+        source_content: str,
+        channel: str,
+        language: str = "fr",
+        cta_url: str = "https://app.gansekou.com",
+    ) -> str:
+        """Adapt verified source copy to a platform without adding claims."""
+        limits = {
+            "FACEBOOK": 8000,
+            "INSTAGRAM": 2200,
+            "TELEGRAM": 4096,
+            "WHATSAPP": 1024,
+        }
+        if channel not in limits:
+            raise HTTPException(status_code=422, detail="Canal marketing inconnu.")
+        if not self.is_configured():
+            raise HTTPException(
+                status_code=503,
+                detail="L'intelligence artificielle Marketing n'est pas configurée.",
+            )
+        platform_rules = {
+            "FACEBOOK": "Post Facebook : accroche claire, paragraphes aérés, appel à l'action et URL cliquable.",
+            "INSTAGRAM": "Légende Instagram : accroche courte, ton visuel, paragraphes courts et hashtags pertinents. Ne prétends pas qu'un lien est cliquable dans la légende.",
+            "TELEGRAM": "Message Telegram : texte simple, emojis sobres, appel à l'action et URL.",
+            "WHATSAPP": "Modèle WhatsApp : message direct, personnalisé et concis, sans Markdown ni liste longue.",
+        }
+        prompt = (
+            f"Adapte le texte source pour {channel}. "
+            f"Réponds en {'anglais' if language == 'en' else 'français'}. "
+            f"{platform_rules[channel]} "
+            f"Limite stricte : {limits[channel]} caractères. "
+            "Retire les liens de bot Telegram (t.me) pour les réseaux non Telegram. "
+            "Conserve les faits, noms, prix, avantages et conditions exactement "
+            "comme dans le texte source. N'ajoute aucune affirmation, réduction, "
+            "garantie, disponibilité ou donnée qui n'y figure pas. "
+            "N'invente aucun hashtag de marque ou témoignage. "
+            f"Intègre ce lien de destination si pertinent : {cta_url}. "
+            "Retourne uniquement le texte final, sans commentaire."
+        )
+        return await self._complete(
+            [
+                {
+                    "role": "system",
+                    "content": (
+                        "Tu es le rédacteur multicanal de GANSEKOU. "
+                        "Le texte source est la seule source de vérité. "
+                        "Ton travail est une adaptation éditoriale, pas "
+                        "l'invention d'une nouvelle offre."
+                    ),
+                },
+                {"role": "user", "content": prompt + "\n\nTEXTE SOURCE :\n" + source_content},
+            ],
+            max_tokens=700,
+        )
+
     async def _complete(self, messages: list[dict], max_tokens: int) -> str:
         # Appel au fournisseur IA
         try:

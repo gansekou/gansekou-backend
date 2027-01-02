@@ -53,7 +53,13 @@ class Settings(BaseSettings):
     META_PAGE_ACCESS_TOKEN: str = ""
     MARKETING_MESSENGER_ENABLED: bool = False
     MARKETING_INSTAGRAM_ENABLED: bool = False
+    MARKETING_INSTAGRAM_DEFAULT_IMAGE_URL: str = ""
     MARKETING_FACEBOOK_ENABLED: bool = False
+    # Publication multi-réseaux (indépendant des webhooks de messagerie).
+    MARKETING_MULTICHANNEL_AUTOPUBLISH_ENABLED: bool = False
+    MARKETING_WHATSAPP_TEMPLATE_NAME: str = ""
+    MARKETING_WHATSAPP_TEMPLATE_LANGUAGE: str = "fr"
+    MARKETING_WHATSAPP_TEMPLATE_BODY_VARIABLE: bool = False
 
     # PayPal Checkout
     PAYPAL_CLIENT_ID: str = ""

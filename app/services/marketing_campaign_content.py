@@ -7,11 +7,14 @@ La publication est automatique : ce contrôle remplace une relecture.
 """
 
 import re
+from urllib.parse import urlparse
+from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.models.content import Content
 from app.services.marketing_ai_service import marketing_ai_service
 from app.services.marketing_catalog_service import marketing_catalog_service
 from app.services.marketing_knowledge_service import (
@@ -25,7 +28,7 @@ from app.services.telegram_marketing_service import format_telegram_text
 
 
 APP_URL = "https://app.gansekou.com"
-MAX_ITEMS = 5
+MAX_ITEMS = 10
 
 _PRICE = re.compile(
     r"(\d(?:[\d \u00a0\u202f.,]*\d)?)\s*(?:F\s?CFA|FCFA|XAF|francs?\b|F\b)"
@@ -90,7 +93,16 @@ def collect_data(
             detail="Aucun élément du catalogue à promouvoir pour ce choix.",
         )
 
+    content_ids = [UUID(str(item["id"])) for item in items if item.get("id")]
+    thumbnails = dict(
+        db.query(Content.id, Content.thumbnail_url)
+        .filter(Content.id.in_(content_ids))
+        .all()
+    ) if content_ids else {}
+
     for item in items:
+        if item.get("id"):
+            item["thumbnail_url"] = thumbnails.get(UUID(str(item["id"])))
         # Un prix nul n'est pas une offre à annoncer.
         if not item.get("price_xaf"):
             item.pop("price_xaf", None)
@@ -168,6 +180,57 @@ def build_links(data: dict, language: str) -> str:
     return "\n".join(lines)
 
 
+
+def _public_jpeg_url(value: str | None) -> bool:
+    if not isinstance(value, str):
+        return False
+    parsed = urlparse(value)
+    return (
+        parsed.scheme == "https"
+        and parsed.path.lower().endswith((".jpg", ".jpeg"))
+    )
+
+
+async def generate_with_media(
+    db: Session,
+    focus: str,
+    language: str = "fr",
+    content_id=None,
+    instructions: str | None = None,
+    school_class: str | None = None,
+    prefer_media: bool = False,
+) -> tuple[str, str | None]:
+    """Generate verified copy and return its matching public JPEG thumbnail."""
+    data = collect_data(
+        db, focus, language, content_id, school_class,
+    )
+    media_item = next(
+        (
+            item for item in data["catalog"]
+            if _public_jpeg_url(item.get("thumbnail_url"))
+        ),
+        None,
+    )
+    media_url = media_item.get("thumbnail_url") if media_item else None
+
+    if prefer_media and media_item is not None:
+        data["catalog"] = [media_item]
+
+    for item in data["catalog"]:
+        item.pop("thumbnail_url", None)
+
+    if not media_url and _public_jpeg_url(settings.MARKETING_INSTAGRAM_DEFAULT_IMAGE_URL):
+        media_url = settings.MARKETING_INSTAGRAM_DEFAULT_IMAGE_URL.strip()
+
+    # Ne pas garder de transaction ouverte pendant l'appel à l'IA.
+    db.commit()
+    generated = format_telegram_text(
+        await marketing_ai_service.generate_campaign(data, language, instructions)
+    )
+    check_text(generated, data)
+    return f"{generated}\n\n{build_links(data, language)}", media_url
+
+
 async def generate(
     db: Session,
     focus: str,
@@ -176,22 +239,7 @@ async def generate(
     instructions: str | None = None,
     school_class: str | None = None,
 ) -> str:
-    data = collect_data(
-        db,
-        focus,
-        language,
-        content_id,
-        school_class,
+    text, _media_url = await generate_with_media(
+        db, focus, language, content_id, instructions, school_class,
     )
-    
-    # Ne pas garder de transaction ouverte pendant l'appel à l'IA.
-    db.commit()
-
-    text = format_telegram_text(
-        await marketing_ai_service.generate_campaign(
-            data, language, instructions
-        )
-    )
-    check_text(text, data)
-
-    return f"{text}\n\n{build_links(data, language)}"
+    return text

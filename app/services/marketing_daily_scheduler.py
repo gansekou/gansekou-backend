@@ -162,38 +162,45 @@ async def ensure_daily_campaigns(
             local_now.date(),
             index,
         )
-
         public_class = school_class.replace("A4", "A")
 
-        instructions = (
-            f"Publication Telegram destinée précisément "
-            f"aux élèves de {public_class} au Cameroun. "
-
-            f"Utilise uniquement les ressources du catalogue "
-            f"explicitement rattachées à {public_class}. "
-
-            "Présente une seule idée pédagogique utile "
-            "ou une ressource vérifiée. "
-
-            "Ne cite aucun contenu absent des données transmises. "
-
-            "Ne promets jamais la réussite et ne fabrique "
-            "ni prix ni disponibilité. "
-
-            "Rédige une publication variée, engageante "
-            "et concise, sans image."
-        )
+        if index == len(SLOTS) - 1:
+            focus = "PREMIUM"
+            target_class = None
+            instructions = (
+                "Publication commerciale du soir consacrée aux formules "
+                "GANSEKOU Premium. Présente uniquement les formules, prix, "
+                "durées et avantages réellement présents dans les données "
+                "transmises. Oriente vers le parcours officiel d'abonnement "
+                "GANSEKOU. N'invente aucune réduction, aucun avantage ni "
+                "aucune condition."
+            )
+        else:
+            focus = "NOUVEAUTES"
+            target_class = school_class
+            instructions = (
+                f"Publication destinée précisément aux élèves de {public_class} "
+                "au Cameroun. Utilise uniquement les ressources du catalogue "
+                f"explicitement rattachées à {public_class}. "
+                "Présente une seule idée pédagogique utile ou une ressource "
+                "vérifiée. Ne cite aucun contenu absent des données transmises. "
+                "Ne promets jamais la réussite et ne fabrique ni prix ni "
+                "disponibilité. Rédige une publication variée, engageante "
+                "et concise, sans inventer de visuel."
+            )
 
         try:
-            generated = await marketing_campaign_content.generate(
+            generated, media_url = await marketing_campaign_content.generate_with_media(
                 db,
-                focus="NOUVEAUTES",
+                focus=focus,
                 language="fr",
                 instructions=instructions,
-                school_class=school_class,
+                school_class=target_class,
+                prefer_media=True,
             )
 
             campaign.content = generated
+            campaign.media_url = media_url
             campaign.content_hash = content_hash(generated)
             campaign.status = "SCHEDULED"
             campaign.scheduled_at = (
@@ -207,9 +214,9 @@ async def ensure_daily_campaigns(
             created += 1
 
             logger.info(
-                "[GANSEKOU MARKETING] Créneau %s généré pour %s",
+                "[GANSEKOU MARKETING] Créneau %s généré (focus=%s)",
                 marker,
-                public_class,
+                focus,
             )
 
         except Exception as exc:

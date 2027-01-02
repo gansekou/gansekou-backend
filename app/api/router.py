@@ -28,6 +28,7 @@ from app.api.routes import ai_contextual
 
 from app.api.routes import marketing
 from app.api.routes import marketing_campaigns
+from app.api.routes import marketing_publications
 
 api_router = APIRouter()
 
@@ -175,4 +176,10 @@ api_router.include_router(
     marketing_campaigns.router,
     prefix="/marketing/campaigns",
     tags=["GANSEKOU AI Marketing - Campagnes"],
+)
+
+api_router.include_router(
+    marketing_publications.router,
+    prefix="/marketing/publications",
+    tags=["GANSEKOU AI Marketing - Publications"],
 )

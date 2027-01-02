@@ -14,7 +14,9 @@ from app.services import marketing_campaign_service, marketing_notification_serv
 async def lifespan(_: FastAPI):
     worker = None
     campaign_worker = None
+    multichannel_worker = None
     stop_campaigns = asyncio.Event()
+    stop_multichannel = asyncio.Event()
 
     if settings.MARKETING_TELEGRAM_ENABLED and settings.TELEGRAM_BOT_TOKEN:
         worker = asyncio.create_task(
@@ -24,7 +26,20 @@ async def lifespan(_: FastAPI):
             marketing_campaign_service.run_worker(SessionLocal, stop_campaigns)
         )
 
+    if settings.MARKETING_MULTICHANNEL_AUTOPUBLISH_ENABLED:
+        from app.services import marketing_multichannel_service
+        multichannel_worker = asyncio.create_task(
+            marketing_multichannel_service.run_worker(SessionLocal, stop_multichannel)
+        )
+
     yield
+
+    if multichannel_worker:
+        stop_multichannel.set()
+        try:
+            await asyncio.wait_for(multichannel_worker, timeout=20)
+        except TimeoutError:
+            pass
 
     if worker:
         worker.cancel()

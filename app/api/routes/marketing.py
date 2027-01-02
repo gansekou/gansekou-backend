@@ -122,7 +122,9 @@ def marketing_status(
         "enabled":
             settings.MARKETING_TELEGRAM_ENABLED,
 
-        "approval_mode": "HYBRID",
+        "campaign_publication_mode": "AUTOMATIC",
+        "campaign_human_approval_required": False,
+        "multichannel_autopublish_enabled": settings.MARKETING_MULTICHANNEL_AUTOPUBLISH_ENABLED,
 
         "whatsapp_cloud_api_configured": bool(
             settings.WHATSAPP_CLOUD_API_ACCESS_TOKEN

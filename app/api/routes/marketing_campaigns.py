@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 from uuid import UUID
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func
@@ -61,6 +62,13 @@ def _require_status(campaign: MarketingCampaign, *allowed: str) -> None:
             409,
             f"Action impossible : la campagne est {campaign.status}.",
         )
+
+
+def _valid_media_url(value: str | None) -> bool:
+    if value is None:
+        return True
+    parsed = urlparse(value)
+    return parsed.scheme == "https" and parsed.path.lower().endswith((".jpg", ".jpeg"))
 
 
 def _set_content(campaign: MarketingCampaign, content: str) -> None:
@@ -198,6 +206,10 @@ def create_campaign(
 
     if data.content:
         _set_content(campaign, data.content)
+    if data.media_url is not None:
+        if not _valid_media_url(data.media_url):
+            raise HTTPException(422, "Le média Instagram doit être une image JPEG publique en HTTPS.")
+        campaign.media_url = data.media_url
 
     if data.scheduled_at:
         _schedule(db, campaign, data.scheduled_at)
@@ -249,8 +261,15 @@ def update_campaign(
     if data.language:
         campaign.language = data.language
 
-    if data.content:
+    if data.content is not None:
         _set_content(campaign, data.content)
+        if data.media_url is not None and not _valid_media_url(data.media_url):
+            raise HTTPException(422, "Le média Instagram doit être une image JPEG publique en HTTPS.")
+        campaign.media_url = data.media_url
+    elif "media_url" in data.model_fields_set:
+        if not _valid_media_url(data.media_url):
+            raise HTTPException(422, "Le média Instagram doit être une image JPEG publique en HTTPS.")
+        campaign.media_url = data.media_url
 
     return _save(db, campaign)
 
@@ -265,17 +284,19 @@ async def generate_campaign_content(
     # Un brouillon seulement : un texte programmé ne change pas sans relecture.
     _require_status(campaign, "DRAFT", "FAILED")
 
-    text = await content_generator.generate(
+    text, media_url = await content_generator.generate_with_media(
         db,
         focus=data.focus,
         language=campaign.language,
         content_id=data.content_id,
         instructions=data.instructions,
+        prefer_media=True,
     )
 
     campaign = _get(db, campaign_id, lock=True)
     _require_status(campaign, "DRAFT", "FAILED")
     _set_content(campaign, text)
+    campaign.media_url = media_url
 
     return _save(db, campaign)
 
