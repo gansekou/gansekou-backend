@@ -93,3 +93,60 @@ def test_publication_channel_validation(author_id):
     assert PublicationCreate(**base).channel == "INSTAGRAM"
     with pytest.raises(ValidationError):
         PublicationCreate(**{**base, "media_type": "VIDEO"})
+
+
+def test_user_can_manage_own_whatsapp_consent(author_id):
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    from app.core.security import get_current_user
+    from app.main import app
+
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+        id=author_id, phone="+237699765432", role="ELEVE",
+    )
+    try:
+        response = TestClient(app).post(
+            "/api/v1/marketing/publications/consents/me",
+            json={"status": "GRANTED", "consent_text_version": "2027-01"},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 201, response.text
+    assert response.json()["external_user_id"] == "237699765432"
+    assert response.json()["status"] == "GRANTED"
+
+
+def test_whatsapp_stop_keyword_revokes_marketing_consent(author_id, monkeypatch):
+    from app.services.whatsapp_marketing_service import whatsapp_marketing_service
+
+    recipient = "237699765433"
+    provider_id = "wamid." + str(uuid.uuid4())
+    with SessionLocal() as db:
+        db.add(MarketingConsent(
+            channel="WHATSAPP", external_user_id=recipient,
+            purpose="MARKETING", status="GRANTED", source="WEB_FORM",
+            evidence={"checked": True},
+        ))
+        db.commit()
+
+        sent = []
+
+        async def fake_send(to, message, channel="WHATSAPP"):
+            sent.append((to, message, channel))
+            return {"messages": [{"id": "wamid.confirmation"}]}
+
+        monkeypatch.setattr(whatsapp_marketing_service, "send_text", fake_send)
+        outcome = asyncio.run(whatsapp_marketing_service._process_inbound(
+            db=db,
+            channel="WHATSAPP",
+            sender=recipient,
+            provider_id=provider_id,
+            text="STOP",
+            message_type="text",
+            contact={},
+            raw_payload={"text": "STOP"},
+        ))
+        assert outcome == "processed"
+        assert not multichannel.whatsapp_marketing_consent(db, recipient)
+        assert sent and sent[0][0] == recipient
