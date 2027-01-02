@@ -48,6 +48,12 @@ class Settings(BaseSettings):
     WHATSAPP_CLOUD_API_VERSION: str = "v27.0"
     MARKETING_WHATSAPP_ENABLED: bool = False
 
+    # Meta Page messaging: Facebook Messenger et Instagram lié à la Page.
+    META_PAGE_ID: str = ""
+    META_PAGE_ACCESS_TOKEN: str = ""
+    MARKETING_MESSENGER_ENABLED: bool = False
+    MARKETING_INSTAGRAM_ENABLED: bool = False
+
     # PayPal Checkout
     PAYPAL_CLIENT_ID: str = ""
     PAYPAL_CLIENT_SECRET: str = ""
