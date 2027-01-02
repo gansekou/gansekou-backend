@@ -15,6 +15,27 @@ from app.models.marketing_publication import MarketingConsent, MarketingPublicat
 from app.services import marketing_multichannel_service as multichannel
 
 
+def test_facebook_daily_calendar_has_three_douala_slots():
+    from zoneinfo import ZoneInfo
+
+    douala = ZoneInfo("Africa/Douala")
+    expected = {(6, 30), (12, 30), (19, 30)}
+    actual = {
+        (hour, minute)
+        for hour, minute in ((6, 30), (9, 30), (12, 30), (16, 30), (19, 30))
+        if multichannel.is_facebook_daily_slot(
+            datetime(2027, 1, 2, hour, minute, tzinfo=douala)
+        )
+    }
+    assert actual == expected
+
+
+def test_facebook_daily_calendar_is_timezone_aware():
+    douala = datetime(2027, 1, 2, 12, 30, tzinfo=__import__("zoneinfo").ZoneInfo("Africa/Douala"))
+    utc_equivalent = douala.astimezone(timezone.utc)
+    assert multichannel.is_facebook_daily_slot(utc_equivalent)
+
+
 def test_latest_whatsapp_consent_must_be_granted(author_id):
     recipient = "237699123456"
     with SessionLocal() as db:
