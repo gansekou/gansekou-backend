@@ -452,18 +452,18 @@ async def _sync_one_publication_metrics(db: Session, item: MarketingPublication)
     meta["last_attempt_at"] = attempted_at.isoformat()
     if values:
         meta["last_success_at"] = attempted_at.isoformat()
-    meta["status"] = (
-        "FAILED" if errors and not values
-        else "PARTIAL" if errors
-        else "SUCCESS"
-    )
-    meta["errors"] = errors
     requested = (
         FACEBOOK_POST_METRICS + ("shares", "comments", "reactions")
         if item.channel == "FACEBOOK"
         else INSTAGRAM_FEED_METRICS
     )
     meta["not_returned"] = [name for name in requested if name not in values]
+    meta["status"] = (
+        "FAILED" if errors and not values
+        else "PARTIAL" if errors or meta["not_returned"]
+        else "SUCCESS"
+    )
+    meta["errors"] = errors
     metrics["meta"] = meta
     item.metrics = metrics
     item.last_metrics_sync_at = attempted_at
