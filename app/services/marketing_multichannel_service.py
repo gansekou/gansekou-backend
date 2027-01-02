@@ -267,6 +267,14 @@ async def process_due(db: Session) -> int:
         if item is None:
             break
         publication_id = item.id
+        parent_campaign = db.get(MarketingCampaign, item.campaign_id)
+        if parent_campaign is None or parent_campaign.status == "CANCELLED":
+            _save_result(
+                db, publication_id, status="CANCELLED",
+                last_error="Campagne parente annulée avant diffusion.",
+            )
+            processed += 1
+            continue
         try:
             result = await publisher.publish(db, item)
         except TelegramSendError as exc:
