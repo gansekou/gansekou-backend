@@ -11,7 +11,7 @@ from app.api.routes.marketing import require_marketing_admin
 from app.core.config import settings
 from app.core.security import get_current_user
 from app.database.session import get_db
-from app.models.marketing_campaign import MarketingCampaign
+from app.models.marketing_campaign import MarketingCampaign, MarketingChannel
 from app.models.marketing_publication import MarketingConsent, MarketingPublication
 from app.models.user import User
 from app.schemas.marketing_publication import (
@@ -64,7 +64,7 @@ def create_publication(
         raise HTTPException(422, "Le texte WhatsApp dépasse 1024 caractères.")
     if data.channel == "TELEGRAM":
         destination = "@" + settings.MARKETING_TELEGRAM_CHANNEL.strip().lstrip("@").lower()
-        if db.get(__import__("app.models.marketing_campaign", fromlist=["MarketingChannel"]).MarketingChannel, destination) is None:
+        if db.get(MarketingChannel, destination) is None:
             raise HTTPException(409, "Le canal Telegram doit être vérifié avant programmation.")
     elif data.channel in {"FACEBOOK", "INSTAGRAM"}:
         if not settings.META_PAGE_ID or not settings.META_PAGE_ACCESS_TOKEN:
@@ -80,7 +80,7 @@ def create_publication(
     if data.channel == "WHATSAPP":
         if not data.destination or not re.fullmatch(r"[1-9][0-9]{7,14}", data.destination):
             raise HTTPException(422, "Le destinataire WhatsApp doit être au format international E.164, sans + ni espaces.")
-        if not settings.MARKETING_WHATSAPP_TEMPLATE_NAME:
+        if not settings.MARKETING_WHATSAPP_TEMPLATE_NAME or not settings.MARKETING_WHATSAPP_TEMPLATE_BODY_VARIABLE:
             raise HTTPException(
                 503, "Aucun modèle WhatsApp approuvé n'est configuré."
             )
