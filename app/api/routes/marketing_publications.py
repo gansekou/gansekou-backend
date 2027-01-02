@@ -93,8 +93,8 @@ def create_publication(
         channel=data.channel,
         destination=destination,
         content=data.content,
-        media_url=media_url,
-        media_type=data.media_type or ("IMAGE" if data.channel == "INSTAGRAM" else None),
+        media_url=media_url if data.channel == "INSTAGRAM" else None,
+        media_type=(data.media_type or "IMAGE") if data.channel == "INSTAGRAM" else None,
         scheduled_at=data.scheduled_at,
         status="SCHEDULED",
     )
@@ -345,7 +345,7 @@ async def adapt_and_schedule_campaign(
                 destination=destination,
                 content=adapted,
                 media_url=instagram_media_url if channel == "INSTAGRAM" else None,
-                media_type=data.media_type if channel == "INSTAGRAM" else None,
+                media_type=(data.media_type or "IMAGE") if channel == "INSTAGRAM" else None,
                 scheduled_at=data.scheduled_at,
                 status="SCHEDULED",
             )
