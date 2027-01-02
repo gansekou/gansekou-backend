@@ -32,8 +32,10 @@ _PRICE = re.compile(
     r"|(?:F\s?CFA|FCFA|XAF)\s*(\d(?:[\d \u00a0\u202f.,]*\d)?)",
     re.IGNORECASE,
 )
-_LINK = re.compile(r"https?://|www\.|t\.me/|\b[\w-]+\.(?:com|cm|shop|net|org)\b",
-                   re.IGNORECASE)
+_LINK = re.compile(
+    r"https?://|www\.|t\.me/|\b[\w-]+\.(?:com|cm|shop|net|org)\b",
+    re.IGNORECASE,
+)
 _CLAIMS = re.compile(
     r"%|\bpromo\w*|\br[ée]ductions?\b|\bremises?\b|\bsoldes?\b|\bdiscounts?\b"
     r"|\boffre limit[ée]e\b|\bgaranti\w*|\bguarantee\w*"
@@ -84,7 +86,10 @@ def collect_data(
             content_type=None if focus == "NOUVEAUTES" else focus,
             limit=MAX_ITEMS,
         )
-    if not items and not plans:
+
+    original_educational = bool(school_class and not items and not plans)
+
+    if not items and not plans and not original_educational:
         raise HTTPException(
             status_code=422,
             detail="Aucun élément du catalogue à promouvoir pour ce choix.",
@@ -104,6 +109,10 @@ def collect_data(
         "catalog": items,
         "subscription_plans": plans,
         "regles_d_acces": ACCESS_RULES,
+        "publication_type": (
+            "ORIGINAL_EDUCATIONAL" if original_educational else "CATALOG"
+        ),
+        "school_class": school_class if original_educational else None,
     }
 
 
@@ -183,7 +192,7 @@ async def generate(
         content_id,
         school_class,
     )
-    
+
     # Ne pas garder de transaction ouverte pendant l'appel à l'IA.
     db.commit()
 

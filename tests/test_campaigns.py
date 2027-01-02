@@ -354,7 +354,8 @@ def test_generation_avec_le_catalogue_reel(channel, admin, monkeypatch):
     assert body["content"].startswith("Nouveaux cours disponibles.")
     assert "https://app.gansekou.com" in body["content"]
     data = llm.prompts[0][1]["content"]
-    assert "TEST physique Tle C" in data and "brouillon" not in data
+    assert "'catalog': [" in data and "'title': 'TEST " in data
+    assert "brouillon" not in data
     empty = admin.post(f"{BASE}/{campaign['id']}/generate", json={"focus": "LIVRE"})
     assert empty.status_code == 422
 

@@ -327,12 +327,37 @@ RÈGLES :
         if instructions:
             request += f"\nAngle souhaité par l'administrateur : {instructions}"
 
+        campaign_prompt = self.CAMPAIGN_PROMPT
+
+        if data.get("publication_type") == "ORIGINAL_EDUCATIONAL":
+            campaign_prompt = """
+Tu es GANSEKOU AI Marketing. Rédige une publication pédagogique
+ORIGINALE pour le canal Telegram officiel de GANSEKOU au Cameroun.
+
+Cette publication n'est PAS issue du catalogue GANSEKOU.
+Ne cite aucun titre, cours, livre, fichier ou ressource comme existant
+sur GANSEKOU. Ne prétends pas que la question vient d'un enseignant
+ou d'un document officiel.
+
+RÈGLES :
+- Cible strictement la classe indiquée dans les données.
+- Crée une seule question courte, adaptée au niveau scolaire indiqué.
+- Donne la réponse correcte et une correction concise, étape par étape.
+- Vérifie le calcul et la cohérence de la réponse avant de répondre.
+- Si une donnée est ambiguë, simplifie la question plutôt que d'inventer.
+- Varie les thèmes et les formulations ; évite les questions triviales.
+- N'invente aucun prix, promotion, avantage, disponibilité ou lien.
+- Texte simple sans Markdown, moins de 900 caractères.
+- Indique explicitement « Question originale ».
+- Termine par une invitation sobre à découvrir GANSEKOU.
+"""
+
         return await self._complete(
             [
-                {"role": "system", "content": self.CAMPAIGN_PROMPT},
+                {"role": "system", "content": campaign_prompt},
                 {
                     "role": "system",
-                    "content": f"DONNÉES GANSEKOU VÉRIFIÉES :\n{data}",
+                    "content": f"CONTEXTE DE PUBLICATION :\n{data}",
                 },
                 {"role": "user", "content": request},
             ],
