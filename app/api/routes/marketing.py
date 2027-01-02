@@ -31,6 +31,10 @@ from app.models.marketing_lead import (
     MarketingLead,
     MarketingTelegramUpdate,
 )
+from app.models.marketing_channel import (
+    MarketingChannelLead,
+    MarketingChannelMessage,
+)
 
 from app.models.user import User
 
@@ -1290,6 +1294,106 @@ async def telegram_webhook(
         "received": True,
         "assistant_sent": assistant_sent,
     }
+
+# ============================================================
+# BOITE DE RECEPTION MULTICANALE (WHATSAPP / MESSENGER / INSTAGRAM)
+# ============================================================
+
+@router.get("/channels/leads")
+def list_marketing_channel_leads(
+    channel: str = Query(default="WHATSAPP", pattern="^(WHATSAPP|MESSENGER|INSTAGRAM|FACEBOOK)$"),
+    limit: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    require_marketing_admin(current_user)
+    leads = (
+        db.query(MarketingChannelLead)
+        .filter(MarketingChannelLead.channel == channel)
+        .order_by(MarketingChannelLead.last_message_at.desc().nullslast())
+        .limit(limit)
+        .all()
+    )
+    return [
+        {
+            "id": str(lead.id),
+            "channel": lead.channel,
+            "external_user_id": lead.external_user_id,
+            "external_conversation_id": lead.external_conversation_id,
+            "display_name": lead.display_name,
+            "username": lead.username,
+            "language_code": lead.language_code,
+            "status": lead.status,
+            "last_message_at": lead.last_message_at,
+            "created_at": lead.created_at,
+        }
+        for lead in leads
+    ]
+
+
+@router.get("/channels/leads/{lead_id}/messages")
+def get_marketing_channel_messages(
+    lead_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    require_marketing_admin(current_user)
+    lead = (
+        db.query(MarketingChannelLead)
+        .filter(MarketingChannelLead.id == lead_id)
+        .first()
+    )
+    if lead is None:
+        raise HTTPException(status_code=404, detail="Prospect introuvable.")
+
+    messages = (
+        db.query(MarketingChannelMessage)
+        .filter(MarketingChannelMessage.lead_id == lead.id)
+        .order_by(MarketingChannelMessage.received_at.asc())
+        .limit(500)
+        .all()
+    )
+    return [
+        {
+            "id": str(message.id),
+            "channel": message.channel,
+            "provider_message_id": message.provider_message_id,
+            "direction": message.direction,
+            "message_type": message.message_type,
+            "message_text": message.message_text,
+            "delivery_status": message.delivery_status,
+            "received_at": message.received_at,
+        }
+        for message in messages
+    ]
+
+
+@router.patch("/channels/leads/{lead_id}/status")
+def update_marketing_channel_lead_status(
+    lead_id: UUID,
+    data: MarketingLeadStatusUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    require_marketing_admin(current_user)
+    lead = (
+        db.query(MarketingChannelLead)
+        .filter(MarketingChannelLead.id == lead_id)
+        .first()
+    )
+    if lead is None:
+        raise HTTPException(status_code=404, detail="Prospect introuvable.")
+    lead.status = data.status
+    db.commit()
+    db.refresh(lead)
+    return {
+        "id": str(lead.id),
+        "channel": lead.channel,
+        "external_user_id": lead.external_user_id,
+        "display_name": lead.display_name,
+        "status": lead.status,
+    }
+
 
 # ============================================================
 # LISTE DES PROSPECTS
