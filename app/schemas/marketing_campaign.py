@@ -52,6 +52,7 @@ class CampaignOut(BaseModel):
     id: UUID
     title: str
     content: str | None
+    media_url: str | None
     language: str
     channel: str
     destination: str
