@@ -65,9 +65,10 @@ def create_publication(
     if data.channel == "WHATSAPP" and len(data.content) > 1024:
         raise HTTPException(422, "Le texte WhatsApp dépasse 1024 caractères.")
     if data.channel == "TELEGRAM":
-        destination = "@" + settings.MARKETING_TELEGRAM_CHANNEL.strip().lstrip("@").lower()
-        if db.get(MarketingChannel, destination) is None:
-            raise HTTPException(409, "Le canal Telegram doit être vérifié avant programmation.")
+        raise HTTPException(
+            409,
+            "Telegram reste géré par le moteur de campagnes existant afin d’éviter les doubles publications.",
+        )
     elif data.channel in {"FACEBOOK", "INSTAGRAM"}:
         if not settings.META_PAGE_ID or not settings.META_PAGE_ACCESS_TOKEN:
             raise HTTPException(503, "La Page Meta et son jeton ne sont pas configurés.")
@@ -255,7 +256,7 @@ async def adapt_and_schedule_campaign(
     if data.scheduled_at <= datetime.now(timezone.utc):
         raise HTTPException(422, "La date de publication doit être future.")
     instagram_media_url = data.media_url or campaign.media_url
-    if "INSTAGRAM" in data.channels and not is_public_jpeg_url(instagram_media_url):
+    if "INSTAGRAM" in data.channels and settings.MARKETING_INSTAGRAM_ENABLED and not is_public_jpeg_url(instagram_media_url):
         raise HTTPException(422, "Instagram exige un média public accessible en HTTPS.")
 
     channel_flags = {
@@ -307,12 +308,8 @@ async def adapt_and_schedule_campaign(
                 continue
             destination_values = recipients
         elif channel == "TELEGRAM":
-            from app.models.marketing_campaign import MarketingChannel
-            telegram_destination = "@" + settings.MARKETING_TELEGRAM_CHANNEL.strip().lstrip("@").lower()
-            if db.get(MarketingChannel, telegram_destination) is None:
-                skipped.append("TELEGRAM: canal non vérifié")
-                continue
-            destination_values = [telegram_destination]
+            skipped.append("TELEGRAM: géré par le moteur historique pour éviter les doublons")
+            continue
         elif channel == "FACEBOOK":
             if not settings.META_PAGE_ID or not settings.META_PAGE_ACCESS_TOKEN:
                 skipped.append("FACEBOOK: Page ou jeton Meta absent")
