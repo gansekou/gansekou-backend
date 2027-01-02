@@ -6,6 +6,7 @@ request are UNCERTAIN and are never blindly retried to avoid duplicate posts.
 
 import asyncio
 import logging
+from urllib.parse import urlparse
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -27,6 +28,13 @@ STALE_AFTER = timedelta(minutes=5)
 
 class PublicationValidationError(RuntimeError):
     """A publication cannot be sent because its data or configuration is invalid."""
+
+
+def is_public_jpeg_url(value: str | None) -> bool:
+    if not isinstance(value, str):
+        return False
+    parsed = urlparse(value)
+    return parsed.scheme == "https" and parsed.path.lower().endswith((".jpg", ".jpeg"))
 
 
 def now_utc() -> datetime:
@@ -383,12 +391,37 @@ async def ensure_daily_publications(db: Session) -> int:
         # fabricate a media URL or attempt a text-only feed publication.
         if settings.MARKETING_INSTAGRAM_ENABLED:
             exists = db.query(MarketingPublication.id).filter_by(
-                campaign_id=campaign.id, channel="INSTAGRAM",
+                campaign_id=campaign.id,
+                channel="INSTAGRAM",
+                destination=settings.META_PAGE_ID,
             ).first()
-            if not exists:
+            if not exists and is_public_jpeg_url(campaign.media_url) and settings.META_PAGE_ID and settings.META_PAGE_ACCESS_TOKEN:
+                try:
+                    copy = await adapt_campaign_copy(
+                        campaign.content, "INSTAGRAM", campaign.language,
+                    )
+                    db.add(MarketingPublication(
+                        campaign_id=campaign.id,
+                        channel="INSTAGRAM",
+                        destination=settings.META_PAGE_ID,
+                        content=copy,
+                        media_url=campaign.media_url,
+                        media_type="IMAGE",
+                        scheduled_at=campaign.scheduled_at,
+                        status="SCHEDULED",
+                    ))
+                    db.commit()
+                    created += 1
+                except Exception:
+                    db.rollback()
+                    logger.exception(
+                        "[GANSEKOU MARKETING] Instagram adaptation failed campaign=%s",
+                        campaign.id,
+                    )
+            elif not exists:
                 logger.debug(
                     "[GANSEKOU MARKETING] Instagram skipped campaign=%s: "
-                    "no verified public media asset is attached.",
+                    "no public HTTPS JPEG asset is attached.",
                     campaign.id,
                 )
 
