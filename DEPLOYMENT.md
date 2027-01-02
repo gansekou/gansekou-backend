@@ -119,9 +119,15 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 Migrations:
 
+Le démarrage Uvicorn ne lance pas Alembic automatiquement. Après chaque déploiement qui ajoute une migration, ouvrez le shell du **service backend** Railway (pas celui de PostgreSQL), avec les variables du service disponibles, puis exécutez :
+
 ```bash
+alembic current
 alembic upgrade head
+alembic current
 ```
+
+Pour la synchronisation des statistiques Meta, la migration actuelle ajoute `last_metrics_sync_at` à `marketing_publications` (révision Alembic `d4e5f6071829`). Elle doit être appliquée avant l'utilisation de cette fonctionnalité.
 
 ## Campagnes automatiques GANSEKOU AI Marketing
 
@@ -133,6 +139,18 @@ Routes sous `/api/v1/marketing/campaigns` (administrateurs marketing).
 4. `GET .../engine/status` : `worker.running`, `worker.last_tick_at` (toutes les 15 s), `worker.last_error`.
 
 Statuts : DRAFT, SCHEDULED, SENDING, SENT, FAILED, UNCERTAIN, CANCELLED. Aucune relance automatique. Pour UNCERTAIN, verifier le canal, puis `confirm-published` (message present) ou `retry` avec `confirmed_not_published=true`. Une campagne en retard de plus de 24 h passe en FAILED.
+
+## Statistiques des publications Facebook et Instagram
+
+Lorsque `MARKETING_MULTICHANNEL_AUTOPUBLISH_ENABLED=true`, le worker actualise les statistiques des publications Facebook et Instagram toutes les six heures. Les données sont enregistrées dans `marketing_publications.metrics.meta`; les valeurs absentes de la réponse Meta ne sont jamais remplacées par zéro.
+
+- Facebook : réactions, commentaires, partages, vues média et spectateurs uniques lorsque Meta les retourne.
+- Instagram Feed : portée, vues, mentions J'aime, commentaires, enregistrements, partages et interactions lorsque disponibles.
+- Facebook exige `read_insights`, `pages_read_engagement` et la tâche Page `ANALYZE`.
+- Instagram exige notamment `instagram_manage_insights`, `instagram_basic` et `pages_read_engagement` avec le flux Facebook Login utilisé par le moteur.
+- Le statut et les permissions attendues sont exposés par `GET /api/v1/marketing/publications/status`.
+
+Meta peut retourner des données vides ou différées ; les réponses partielles sont conservées comme telles. Les anciennes métriques d'impressions dépréciées ne sont pas demandées.
 
 ## VPS, Oracle Cloud, Fly.io
 
