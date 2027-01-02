@@ -190,15 +190,17 @@ async def ensure_daily_campaigns(
             )
 
         try:
-            generated = await marketing_campaign_content.generate(
+            generated, media_url = await marketing_campaign_content.generate_with_media(
                 db,
                 focus=focus,
                 language="fr",
                 instructions=instructions,
                 school_class=target_class,
+                prefer_media=True,
             )
 
             campaign.content = generated
+            campaign.media_url = media_url
             campaign.content_hash = content_hash(generated)
             campaign.status = "SCHEDULED"
             campaign.scheduled_at = (
