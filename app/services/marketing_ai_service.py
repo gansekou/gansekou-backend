@@ -372,6 +372,7 @@ RÈGLES :
             f"Réponds en {'anglais' if language == 'en' else 'français'}. "
             f"{platform_rules[channel]} "
             f"Limite stricte : {limits[channel]} caractères. "
+            "Retire les liens de bot Telegram (t.me) pour les réseaux non Telegram. "
             "Conserve les faits, noms, prix, avantages et conditions exactement "
             "comme dans le texte source. N'ajoute aucune affirmation, réduction, "
             "garantie, disponibilité ou donnée qui n'y figure pas. "
