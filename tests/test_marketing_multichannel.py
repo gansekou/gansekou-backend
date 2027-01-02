@@ -182,3 +182,50 @@ def test_campaign_generation_returns_matching_public_jpeg(author_id, monkeypatch
             content = db.get(Content, content_id)
             content.thumbnail_url = None
             db.commit()
+
+
+def test_whatsapp_webhook_updates_campaign_delivery_receipt(author_id, monkeypatch):
+    from app.core.config import settings
+    from app.services.whatsapp_marketing_service import whatsapp_marketing_service
+
+    campaign_id = uuid.uuid4()
+    provider_id = "wamid." + str(uuid.uuid4())
+    with SessionLocal() as db:
+        db.add(MarketingCampaign(
+            id=campaign_id, title="whatsapp receipt " + str(campaign_id),
+            language="fr", destination="@gansekou", status="DRAFT",
+        ))
+        db.flush()
+        publication = MarketingPublication(
+            campaign_id=campaign_id, channel="WHATSAPP",
+            destination="237699123457", content="Campagne test",
+            scheduled_at=datetime.now(timezone.utc),
+            status="PUBLISHED", provider_publication_id=provider_id,
+        )
+        db.add(publication)
+        db.commit()
+        publication_id = publication.id
+
+        monkeypatch.setattr(settings, "MARKETING_WHATSAPP_ENABLED", True)
+        payload = {
+            "object": "whatsapp_business_account",
+            "entry": [{
+                "changes": [{
+                    "value": {
+                        "metadata": {},
+                        "statuses": [{
+                            "id": provider_id,
+                            "status": "read",
+                            "timestamp": str(int(datetime.now(timezone.utc).timestamp())),
+                            "recipient_id": "237699123457",
+                        }],
+                        "messages": [],
+                    },
+                }],
+            }],
+        }
+        result = asyncio.run(whatsapp_marketing_service.process_webhook_payload(db, payload))
+        assert result["status_updates"] == 1
+        db.refresh(db.get(MarketingPublication, publication_id))
+        saved = db.get(MarketingPublication, publication_id)
+        assert saved.metrics["whatsapp_delivery"]["status"] == "read"
