@@ -362,8 +362,8 @@ RÈGLES :
                 detail="L'intelligence artificielle Marketing n'est pas configurée.",
             )
         platform_rules = {
-            "FACEBOOK": "Post Facebook : accroche claire, paragraphes aérés, appel à l'action et URL cliquable.",
-            "INSTAGRAM": "Légende Instagram : accroche courte, ton visuel, paragraphes courts et hashtags pertinents. Ne prétends pas qu'un lien est cliquable dans la légende.",
+            "FACEBOOK": "Post Facebook : accroche claire, paragraphes aérés, appel à l'action et URL cliquable. Texte brut uniquement, sans Markdown ni syntaxe de lien Markdown.",
+            "INSTAGRAM": "Légende Instagram : accroche courte, ton visuel, paragraphes courts et hashtags pertinents. Texte brut uniquement, sans Markdown ni syntaxe de lien Markdown. Ne prétends pas qu'un lien est cliquable dans la légende.",
             "TELEGRAM": "Message Telegram : texte simple, emojis sobres, appel à l'action et URL.",
             "WHATSAPP": "Modèle WhatsApp : message direct, personnalisé et concis, sans Markdown ni liste longue.",
         }

@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.models.marketing_publication import MarketingConsent, MarketingPublication
 from app.models.marketing_campaign import MarketingCampaign, MarketingChannel
 from app.services.telegram_marketing_service import TelegramSendError, telegram_marketing_service
+from app.services.marketing_text_format import clean_social_copy
 
 
 logger = logging.getLogger("uvicorn.error")
@@ -114,7 +115,7 @@ class MultichannelPublisher:
                 raise PublicationValidationError("Page Facebook non configurée.")
             result = await self._meta_request(
                 "POST", f"{settings.META_PAGE_ID}/feed",
-                data={"message": item.content},
+                data={"message": clean_social_copy(item.content)},
             )
             return {"provider_id": result.get("id"), "response": result}
 
@@ -144,17 +145,13 @@ class MultichannelPublisher:
                 raise PublicationValidationError(
                     "Limite Instagram de 100 publications API sur 24 h atteinte."
                 )
-            page = await self._meta_request(
-                "GET", settings.META_PAGE_ID,
-                params={"fields": "instagram_business_account"},
-            )
-            ig_account = (page.get("instagram_business_account") or {}).get("id")
+            ig_account = settings.META_INSTAGRAM_ACCOUNT_ID.strip()
             if not ig_account:
                 raise PublicationValidationError(
-                    "Aucun compte Instagram professionnel n'est lié à la Page."
+                    "Instagram professional account is not configured: set META_INSTAGRAM_ACCOUNT_ID in Railway."
                 )
             media_payload = {
-                "caption": item.content,
+                "caption": clean_social_copy(item.content),
                 "image_url": item.media_url,
             }
             if (item.media_type or "IMAGE").upper() != "IMAGE":

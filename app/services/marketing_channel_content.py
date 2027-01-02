@@ -7,6 +7,7 @@ from app.core.config import settings
 from app.services.marketing_ai_service import marketing_ai_service
 from app.services.marketing_campaign_content import _CLAIMS, _PRICE
 from app.services.marketing_subscription_service import marketing_subscription_service
+from app.services.marketing_text_format import clean_social_copy
 
 
 async def adapt_campaign_copy(source: str, channel: str, language: str) -> str:
@@ -25,6 +26,8 @@ async def adapt_campaign_copy(source: str, channel: str, language: str) -> str:
         cta_url=cta_url,
     )
     result = result.strip()
+    if channel in {"FACEBOOK", "INSTAGRAM"}:
+        result = clean_social_copy(result)
 
     source_prices = {
         re.sub(r"\D", "", match.group(1) or match.group(2))

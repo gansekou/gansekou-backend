@@ -416,3 +416,49 @@ def test_instagram_metrics_sync_does_not_invent_missing_values(author_id, monkey
         assert "likes" not in values
         assert "likes" in saved.metrics["meta"]["not_returned"]
         assert saved.metrics["meta"]["status"] == "PARTIAL"
+
+
+def test_social_copy_removes_markdown():
+    from app.services.marketing_text_format import clean_social_copy
+
+    raw = "**GANSEKOU Excellence**\n\n## Prépare ton examen\n\n- Cours et exercices\n- [Découvrir](https://app.gansekou.com)"
+    cleaned = clean_social_copy(raw)
+    assert "**" not in cleaned
+    assert "##" not in cleaned
+    assert "GANSEKOU Excellence" in cleaned
+    assert "Découvrir — https://app.gansekou.com" in cleaned
+
+
+def test_instagram_uses_configured_professional_account_id(author_id, monkeypatch):
+    from types import SimpleNamespace
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "MARKETING_INSTAGRAM_ENABLED", True)
+    monkeypatch.setattr(settings, "META_PAGE_ID", "1266034473255929")
+    monkeypatch.setattr(settings, "META_PAGE_ACCESS_TOKEN", "test-page-token")
+    monkeypatch.setattr(settings, "META_INSTAGRAM_ACCOUNT_ID", "17841443483975008")
+
+    calls = []
+    async def fake_meta_request(method, path, **kwargs):
+        calls.append((method, path, kwargs))
+        if path.endswith("/media"):
+            return {"id": "ig-container-1"}
+        if path.endswith("/media_publish"):
+            return {"id": "ig-media-1"}
+        raise AssertionError("Unexpected Instagram account lookup")
+
+    monkeypatch.setattr(multichannel.publisher, "_meta_request", fake_meta_request)
+    item = SimpleNamespace(
+        channel="INSTAGRAM", content="**GANSEKOU**",
+        media_url="https://cdn.example.test/gansekou.jpg",
+        media_type="IMAGE",
+    )
+
+    async def run():
+        with SessionLocal() as db:
+            return await multichannel.publisher.publish(db, item)
+
+    result = asyncio.run(run())
+    assert result["provider_id"] == "ig-media-1"
+    assert calls[0][1] == "17841443483975008/media"
+    assert calls[0][2]["data"]["caption"] == "GANSEKOU"
