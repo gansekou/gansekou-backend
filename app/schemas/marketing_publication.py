@@ -12,7 +12,7 @@ class PublicationCreate(BaseModel):
     destination: str | None = Field(default=None, max_length=191)
     content: str = Field(min_length=1, max_length=8000)
     media_url: str | None = Field(default=None, max_length=2048)
-    media_type: Literal["IMAGE", "VIDEO"] | None = None
+    media_type: Literal["IMAGE"] | None = None
     scheduled_at: AwareDatetime
 
 
