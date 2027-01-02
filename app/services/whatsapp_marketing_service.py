@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.models.marketing_publication import MarketingConsent
 from app.models.marketing_channel import (
     MarketingChannelLead,
     MarketingChannelMessage,
@@ -348,6 +349,44 @@ class WhatsAppMarketingService:
             inbound.delivery_status = "IGNORED"
             db.commit()
             return "ignored"
+
+
+        if channel == "WHATSAPP" and isinstance(text, str):
+            keyword = text.strip().lower()
+            opt_out_keywords = {
+                "stop", "stop all", "unsubscribe", "cancel",
+                "arret", "arrêt", "désabonner", "desabonner",
+            }
+            if keyword in opt_out_keywords:
+                db.add(MarketingConsent(
+                    channel="WHATSAPP",
+                    external_user_id=sender,
+                    purpose="MARKETING",
+                    status="REVOKED",
+                    source="WHATSAPP_KEYWORD",
+                    idempotency_key=f"whatsapp:{provider_id}:marketing-optout",
+                    evidence={
+                        "provider_message_id": provider_id,
+                        "keyword": text.strip(),
+                    },
+                ))
+                inbound.delivery_status = "PROCESSED"
+                try:
+                    db.commit()
+                except IntegrityError:
+                    db.rollback()
+                try:
+                    await self.send_text(
+                        sender,
+                        "Votre désinscription des messages marketing GANSEKOU est prise en compte. Vous ne recevrez plus nos campagnes WhatsApp.",
+                        channel="WHATSAPP",
+                    )
+                except Exception:
+                    logger.exception(
+                        "[GANSEKOU WHATSAPP] Opt-out confirmation failed for lead=%s",
+                        lead.id,
+                    )
+                return "processed"
 
         try:
             await self._answer_text_message(db, lead, inbound, text.strip())
