@@ -4,7 +4,7 @@ import logging
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import text
+from sqlalchemy import or_, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -43,11 +43,16 @@ def _scheduled_at_for_slot(db: Session, day, slot_local, now: datetime, marker: 
     if now - slot_utc <= timedelta(minutes=60):
         return slot_utc
 
-    day_prefix = f"AUTO_TG:{day:%Y%m%d}:%"
+    local_day = now.astimezone(LOCAL_TZ).date()
+    yesterday_prefix = f"AUTO_TG:{local_day - timedelta(days=1):%Y%m%d}:%"
+    today_prefix = f"AUTO_TG:{local_day:%Y%m%d}:%"
     previous = (
         db.query(MarketingCampaign)
         .filter(
-            MarketingCampaign.title.like(day_prefix),
+            or_(
+                MarketingCampaign.title.like(yesterday_prefix),
+                MarketingCampaign.title.like(today_prefix),
+            ),
             MarketingCampaign.title != marker,
             MarketingCampaign.status.in_(("SCHEDULED", "SENDING", "SENT", "UNCERTAIN")),
         )
