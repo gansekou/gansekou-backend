@@ -390,8 +390,8 @@ class WhatsAppMarketingService:
             profile = context.summary() or "non renseigné"
             admin_text = (
                 "🔔 DEMANDE DE CONSEILLER - GANSEKOU\n\n"
-                f"Canal : WhatsApp\nProspect : {lead.display_name or 'Non renseigné'}\n"
-                f"Numéro : {lead.external_user_id}\nProfil : {profile}\n\n"
+                f"Canal : {lead.channel}\nProspect : {lead.display_name or 'Non renseigné'}\n"
+                f"Identifiant : {lead.external_user_id}\nProfil : {profile}\n\n"
                 f"Message : {user_message}\nStatut : NEEDS_HUMAN"
             )
             notified = False
