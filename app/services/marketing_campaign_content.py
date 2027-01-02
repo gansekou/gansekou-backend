@@ -52,8 +52,8 @@ def collect_data(
     """Données réelles à promouvoir. 422 s'il n'y a rien à annoncer."""
 
     items, plans = [], []
-    
-        if content_id:
+
+    if content_id:
         item = marketing_catalog_service.get_content_by_id(
             db, content_id, language
         )
