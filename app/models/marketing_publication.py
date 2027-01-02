@@ -32,8 +32,8 @@ class MarketingPublication(Base):
             name="ck_marketing_publications_status",
         ),
         UniqueConstraint(
-            "campaign_id", "channel",
-            name="uq_marketing_publications_campaign_channel",
+            "campaign_id", "channel", "destination",
+            name="uq_marketing_publications_campaign_channel_destination",
         ),
         Index(
             "ix_marketing_publications_due",
