@@ -8,6 +8,7 @@ import asyncio
 import logging
 from urllib.parse import urlparse
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import httpx
 from sqlalchemy import and_, func, or_, select, update
@@ -28,8 +29,6 @@ STALE_AFTER = timedelta(minutes=5)
 
 # Facebook Page : trois publications quotidiennes, heure locale de Douala.
 # Telegram conserve indépendamment ses cinq créneaux historiques.
-from zoneinfo import ZoneInfo
-
 DOUALA_TZ = ZoneInfo("Africa/Douala")
 FACEBOOK_DAILY_SLOTS = frozenset({(6, 30), (12, 30), (19, 30)})
 
