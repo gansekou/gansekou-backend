@@ -408,6 +408,9 @@ def retry_publication(
     publication.scheduled_at = scheduled_at
     publication.claimed_at = None
     publication.last_error = None
+    publication.provider_publication_id = None
+    publication.provider_response = None
+    publication.metrics = None
     db.commit()
     db.refresh(publication)
     return publication
