@@ -261,12 +261,11 @@ def update_campaign(
     if data.language:
         campaign.language = data.language
 
-    if "content" in data.model_fields_set:
-        if data.content is not None:
-            _set_content(campaign, data.content)
-        campaign.media_url = data.media_url if _valid_media_url(data.media_url) else None
+    if data.content is not None:
+        _set_content(campaign, data.content)
         if data.media_url is not None and not _valid_media_url(data.media_url):
             raise HTTPException(422, "Le média Instagram doit être une image JPEG publique en HTTPS.")
+        campaign.media_url = data.media_url
     elif "media_url" in data.model_fields_set:
         if not _valid_media_url(data.media_url):
             raise HTTPException(422, "Le média Instagram doit être une image JPEG publique en HTTPS.")
