@@ -7,22 +7,37 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.api.router import api_router
 from app.database.session import SessionLocal
-from app.services import marketing_notification_service
+from app.services import marketing_campaign_service, marketing_notification_service
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     worker = None
+    campaign_worker = None
+    stop_campaigns = asyncio.Event()
 
     if settings.MARKETING_TELEGRAM_ENABLED and settings.TELEGRAM_BOT_TOKEN:
         worker = asyncio.create_task(
             marketing_notification_service.run_worker(SessionLocal)
+        )
+        campaign_worker = asyncio.create_task(
+            marketing_campaign_service.run_worker(SessionLocal, stop_campaigns)
         )
 
     yield
 
     if worker:
         worker.cancel()
+
+    if campaign_worker:
+        # Laisse finir l'envoi en cours ; au-delà, il est annulé et
+        # la campagne passe en UNCERTAIN.
+        stop_campaigns.set()
+
+        try:
+            await asyncio.wait_for(campaign_worker, timeout=20)
+        except TimeoutError:
+            pass
 
 
 app = FastAPI(

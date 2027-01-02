@@ -123,6 +123,17 @@ Migrations:
 alembic upgrade head
 ```
 
+## Campagnes automatiques GANSEKOU AI Marketing
+
+Routes sous `/api/v1/marketing/campaigns` (administrateurs marketing).
+
+1. Appliquer la migration avant d'utiliser le moteur : `alembic current`, puis `alembic upgrade head` (avec `DATABASE_URL` de production).
+2. Variables : `TELEGRAM_BOT_TOKEN`, `MARKETING_TELEGRAM_ENABLED=true`, et pour la generation `MARKETING_AI_ENABLED`, `MARKETING_AI_API_KEY`. `MARKETING_TELEGRAM_CHANNEL` vaut `@gansekou` par defaut.
+3. `POST .../channel/verify` controle les droits du bot sans rien publier ; `POST .../channel/test` publie un message visible.
+4. `GET .../engine/status` : `worker.running`, `worker.last_tick_at` (toutes les 15 s), `worker.last_error`.
+
+Statuts : DRAFT, SCHEDULED, SENDING, SENT, FAILED, UNCERTAIN, CANCELLED. Aucune relance automatique. Pour UNCERTAIN, verifier le canal, puis `confirm-published` (message present) ou `retry` avec `confirmed_not_published=true`. Une campagne en retard de plus de 24 h passe en FAILED.
+
 ## VPS, Oracle Cloud, Fly.io
 
 Sur un VPS Linux ou Oracle Cloud:

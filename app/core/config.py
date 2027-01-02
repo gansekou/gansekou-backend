@@ -76,6 +76,9 @@ class Settings(BaseSettings):
 
     MARKETING_ADMIN_TELEGRAM_CHAT_IDS: str = ""
 
+    # Seul canal où les campagnes automatiques peuvent être publiées.
+    MARKETING_TELEGRAM_CHANNEL: str = "@gansekou"
+
     # ========================================================
     # GANSEKOU AI MARKETING - INTELLIGENCE ARTIFICIELLE
     # ========================================================
