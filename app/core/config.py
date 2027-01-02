@@ -87,6 +87,7 @@ class Settings(BaseSettings):
     MARKETING_AI_API_KEY: str = ""
     MARKETING_AI_MODEL: str = "deepseek-chat"
     MARKETING_AI_BASE_URL: str = "https://api.deepseek.com"
+    MARKETING_DAILY_AUTOPUBLISH_ENABLED: bool = False
 
     # Désactivé jusqu'à la configuration du webhook
     MARKETING_TELEGRAM_ENABLED: bool = False
