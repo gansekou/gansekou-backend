@@ -47,12 +47,13 @@ def collect_data(
     focus: str,
     language: str,
     content_id=None,
+    school_class: str | None = None,
 ) -> dict:
     """Données réelles à promouvoir. 422 s'il n'y a rien à annoncer."""
 
     items, plans = [], []
-
-    if content_id:
+    
+        if content_id:
         item = marketing_catalog_service.get_content_by_id(
             db, content_id, language
         )
@@ -64,8 +65,18 @@ def collect_data(
             )
 
         items = [item]
+
     elif focus == "PREMIUM":
         plans = marketing_knowledge_service.offers(db)
+
+    elif school_class:
+        items = marketing_catalog_service.list_for_school_class(
+            db,
+            school_class=school_class,
+            language=language,
+            limit=MAX_ITEMS,
+        )
+
     else:
         items = marketing_catalog_service.list_catalog(
             db=db,
@@ -73,7 +84,6 @@ def collect_data(
             content_type=None if focus == "NOUVEAUTES" else focus,
             limit=MAX_ITEMS,
         )
-
     if not items and not plans:
         raise HTTPException(
             status_code=422,
@@ -164,9 +174,16 @@ async def generate(
     language: str = "fr",
     content_id=None,
     instructions: str | None = None,
+    school_class: str | None = None,
 ) -> str:
-    data = collect_data(db, focus, language, content_id)
-
+    data = collect_data(
+        db,
+        focus,
+        language,
+        content_id,
+        school_class,
+    )
+    
     # Ne pas garder de transaction ouverte pendant l'appel à l'IA.
     db.commit()
 
