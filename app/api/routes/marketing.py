@@ -1,9 +1,12 @@
+import hashlib
 import hmac
 import re
 
 from dataclasses import asdict
 from datetime import datetime, timezone
 from uuid import UUID
+
+from fastapi.responses import PlainTextResponse
 
 from fastapi import (
     APIRouter,
@@ -112,6 +115,19 @@ def marketing_status(
             settings.MARKETING_TELEGRAM_ENABLED,
 
         "approval_mode": "HYBRID",
+
+        "whatsapp_cloud_api_configured": bool(
+            settings.WHATSAPP_CLOUD_API_ACCESS_TOKEN
+            and settings.WHATSAPP_CLOUD_API_PHONE_NUMBER_ID
+            and settings.WHATSAPP_CLOUD_API_WABA_ID
+        ),
+
+        "whatsapp_webhook_configured": bool(
+            settings.WHATSAPP_WEBHOOK_VERIFY_TOKEN
+            and settings.WHATSAPP_CLOUD_API_APP_SECRET
+        ),
+
+        "whatsapp_enabled": settings.MARKETING_WHATSAPP_ENABLED,
     }
 
 
@@ -536,6 +552,112 @@ def marketing_has_premium_intent(message: str) -> bool:
         term in normalized
         for term in premium_terms
     )
+# ============================================================
+# WHATSAPP CLOUD API WEBHOOK
+# ============================================================
+
+
+@router.get(
+    "/whatsapp/webhook",
+    include_in_schema=False,
+)
+async def whatsapp_webhook_verification(request: Request):
+    """
+    Endpoint de vérification initiale du webhook par Meta.
+    """
+
+    expected_token = settings.WHATSAPP_WEBHOOK_VERIFY_TOKEN
+
+    if not expected_token:
+        raise HTTPException(
+            status_code=503,
+            detail="Webhook WhatsApp non configuré.",
+        )
+
+    mode = request.query_params.get("hub.mode")
+    received_token = request.query_params.get("hub.verify_token")
+    challenge = request.query_params.get("hub.challenge")
+
+    if (
+        mode == "subscribe"
+        and received_token
+        and challenge is not None
+        and hmac.compare_digest(received_token, expected_token)
+    ):
+        return PlainTextResponse(content=challenge, status_code=200)
+
+    raise HTTPException(
+        status_code=403,
+        detail="Vérification du webhook WhatsApp refusée.",
+    )
+
+
+@router.post(
+    "/whatsapp/webhook",
+    include_in_schema=False,
+)
+async def whatsapp_webhook_notification(
+    request: Request,
+    x_hub_signature_256: str | None = Header(
+        default=None,
+        alias="X-Hub-Signature-256",
+    ),
+):
+    """
+    Vérifie la signature SHA-256 de Meta puis accuse réception.
+    Le traitement des messages sera ajouté dans le service WhatsApp.
+    """
+
+    app_secret = settings.WHATSAPP_CLOUD_API_APP_SECRET
+
+    if not app_secret:
+        raise HTTPException(
+            status_code=503,
+            detail="Secret de l'application Meta non configuré.",
+        )
+
+    if not x_hub_signature_256:
+        raise HTTPException(
+            status_code=403,
+            detail="Signature Meta absente.",
+        )
+
+    raw_body = await request.body()
+    expected_signature = "sha256=" + hmac.new(
+        app_secret.encode("utf-8"),
+        raw_body,
+        hashlib.sha256,
+    ).hexdigest()
+
+    if not hmac.compare_digest(
+        x_hub_signature_256,
+        expected_signature,
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Signature Meta invalide.",
+        )
+
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Notification WhatsApp JSON invalide.",
+        ) from exc
+
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=400,
+            detail="Format de notification WhatsApp invalide.",
+        )
+
+    return {
+        "ok": True,
+        "received": True,
+    }
+
+
 # ============================================================
 # TELEGRAM WEBHOOK
 # ============================================================
