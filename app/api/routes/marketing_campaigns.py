@@ -149,6 +149,9 @@ def engine_status(db: Session = Depends(get_db)):
         "channel_verified_at": channel.verified_at if channel else None,
         "campaigns_by_status": counts,
         "next_scheduled_at": next_due,
+        "daily_autopublish_enabled": (
+            settings.MARKETING_DAILY_AUTOPUBLISH_ENABLED
+        ),
     }
 
 
