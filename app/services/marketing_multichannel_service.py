@@ -109,6 +109,7 @@ class MultichannelPublisher:
                 MarketingPublication.channel == "INSTAGRAM",
                 MarketingPublication.status.in_(("PUBLISHED", "PUBLISHING", "SCHEDULED")),
                 MarketingPublication.scheduled_at >= now_utc() - timedelta(hours=24),
+                MarketingPublication.scheduled_at <= now_utc() + timedelta(hours=24),
             ).scalar() or 0
             if recent_count >= 100:
                 raise PublicationValidationError(
