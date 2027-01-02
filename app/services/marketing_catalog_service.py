@@ -254,11 +254,20 @@ class MarketingCatalogService:
                 return "CONFIRME"
             return None
 
-        specialties = {
-            item.name_fr.split()[0].upper()
-            for item in content.specialties
-            if item.name_fr.upper() in {"C", "D", "TI", "A4 ALL", "A4 ESP"}
-        }
+
+        specialties = set()
+
+        for item in content.specialties:
+            specialty_name = (
+                item.name_fr or ""
+            ).strip().upper()
+
+            if specialty_name in {"C", "D", "TI"}:
+                specialties.add(specialty_name)
+
+            elif specialty_name in {"A4 ALL", "A4 ESP"}:
+                specialties.add("A4")
+
 
         if context.series and specialties and context.series not in specialties:
             return None
@@ -329,6 +338,55 @@ class MarketingCatalogService:
         )
 
         return matches
+
+    
+    @staticmethod
+    def list_for_school_class(
+        db: Session,
+        school_class: str,
+        language: str = "fr",
+        limit: int = 5,
+    ) -> list[dict]:
+
+        _, level, series = parse_school_class(school_class)
+
+        if not level:
+            return []
+
+        context = ProspectContext(
+            level=level,
+            series=series,
+        )
+
+        matches = MarketingCatalogService._matching_contents(
+            db,
+            context,
+        )
+
+        confirmed = [
+            item
+            for item, match in matches
+            if match == "CONFIRME"
+        ]
+
+        return [
+            {
+                **MarketingCatalogService._serialize_content(
+                    item,
+                    language,
+                ),
+                "levels": [
+                    level.name_fr
+                    for level in item.levels
+                ],
+                "specialties": [
+                    specialty.name_fr
+                    for specialty in item.specialties
+                ],
+            }
+            for item in confirmed[:max(1, min(limit, 20))]
+        ]
+
 
     @staticmethod
     def availability(
