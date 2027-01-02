@@ -140,6 +140,12 @@ def marketing_status(
         "marketing_ai_configured": marketing_ai_service.is_configured(),
 
         "whatsapp_service_configured": whatsapp_marketing_service.is_configured(),
+
+        "meta_page_configured": whatsapp_marketing_service.is_meta_page_configured(),
+
+        "messenger_enabled": settings.MARKETING_MESSENGER_ENABLED,
+
+        "instagram_enabled": settings.MARKETING_INSTAGRAM_ENABLED,
     }
 
 
@@ -664,13 +670,6 @@ async def whatsapp_webhook_notification(
             status_code=400,
             detail="Format de notification WhatsApp invalide.",
         )
-
-    if not settings.MARKETING_WHATSAPP_ENABLED:
-        return {
-            "ok": True,
-            "received": True,
-            "marketing_disabled": True,
-        }
 
     try:
         return await whatsapp_marketing_service.process_webhook_payload(
