@@ -65,3 +65,7 @@ from app.models.marketing_lead import (
     MarketingTelegramUpdate,
     MarketingAction,
 )
+from app.models.marketing_campaign import (
+    MarketingCampaign,
+    MarketingChannel,
+)

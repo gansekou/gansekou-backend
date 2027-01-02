@@ -139,6 +139,24 @@ Les informations du catalogue et des abonnements transmises
 sont les seules données vérifiées sur GANSEKOU.
 """
 
+    CAMPAIGN_PROMPT = """
+Tu es GANSEKOU AI Marketing. Tu rédiges UNE publication publicitaire pour
+le canal Telegram officiel de GANSEKOU, plateforme éducative au Cameroun.
+Tu n'es pas un professeur : n'enseigne rien.
+
+RÈGLES :
+- Utilise uniquement les données vérifiées transmises.
+- N'invente aucun titre, prix, réduction, promotion, disponibilité,
+  caractéristique ou avantage.
+- N'écris un prix que s'il figure dans les données, sous la forme
+  « 1500 FCFA ».
+- Ne promets aucun résultat scolaire ni aucune réussite.
+- N'écris aucun lien ni adresse web : ils sont ajoutés automatiquement.
+- Texte simple, sans Markdown, moins de 900 caractères.
+- Ton commercial professionnel, adapté au public camerounais.
+- Termine par un appel à l'action qui renvoie au lien placé dessous.
+"""
+
     def __init__(self):
         self.client = None
 
@@ -282,13 +300,53 @@ sont les seules données vérifiées sur GANSEKOU.
             "content": user_message,
         })
 
+        return await self._complete(messages, max_tokens=450)
+
+    async def generate_campaign(
+        self,
+        data: dict,
+        language: str = "fr",
+        instructions: str | None = None,
+    ) -> str:
+        """Texte d'une publication pour le canal, à partir de données réelles."""
+
+        if not self.is_configured():
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "L'intelligence artificielle Marketing "
+                    "n'est pas configurée."
+                ),
+            )
+
+        request = (
+            "Rédige la publication en "
+            f"{'anglais' if language == 'en' else 'français'}."
+        )
+
+        if instructions:
+            request += f"\nAngle souhaité par l'administrateur : {instructions}"
+
+        return await self._complete(
+            [
+                {"role": "system", "content": self.CAMPAIGN_PROMPT},
+                {
+                    "role": "system",
+                    "content": f"DONNÉES GANSEKOU VÉRIFIÉES :\n{data}",
+                },
+                {"role": "user", "content": request},
+            ],
+            max_tokens=500,
+        )
+
+    async def _complete(self, messages: list[dict], max_tokens: int) -> str:
         # Appel au fournisseur IA
         try:
             response = await self.client.chat.completions.create(
                 model=settings.MARKETING_AI_MODEL,
                 messages=messages,
                 temperature=0.3,
-                max_tokens=450,
+                max_tokens=max_tokens,
             )
 
             answer = response.choices[0].message.content

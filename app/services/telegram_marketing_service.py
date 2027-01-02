@@ -199,11 +199,42 @@ class TelegramMarketingService:
 
             return result
 
+    async def call_api(self, method: str, params: dict | None = None):
+        """Appel en lecture de l'API Bot (getMe, getChat…)."""
+
+        if not self.is_configured():
+            raise TelegramSendError("Telegram bot token is not configured.")
+
+        url = (
+            f"https://api.telegram.org/"
+            f"bot{settings.TELEGRAM_BOT_TOKEN}/{method}"
+        )
+
+        try:
+            async with httpx.AsyncClient(timeout=SEND_TIMEOUT) as client:
+                response = await client.post(url, json=params or {})
+
+            result = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            # "from None" : la cause contient l'URL avec le jeton.
+            raise TelegramSendError(
+                f"Telegram {method} : {type(exc).__name__}"
+            ) from None
+
+        if not result.get("ok"):
+            raise TelegramSendError(
+                f"Telegram {method} : "
+                f"{result.get('description') or response.status_code}"
+            )
+
+        return result["result"]
+
     async def send_message(
         self,
         chat_id: int | str,
         text: str,
         reply_markup: dict | None = None,
+        format_text: bool = True,
     ) -> dict:
 
         if not self.is_configured():
@@ -216,7 +247,8 @@ class TelegramMarketingService:
             f"bot{settings.TELEGRAM_BOT_TOKEN}/sendMessage"
         )
 
-        formatted_text = format_telegram_text(text)
+        # Le nettoyage Markdown retire les « _ », y compris dans les liens.
+        formatted_text = format_telegram_text(text) if format_text else text
 
         if not formatted_text:
             raise RuntimeError(
