@@ -177,6 +177,9 @@ class WhatsAppMarketingService:
                             receipt["conversation"] = delivery["conversation"]
                         metrics["whatsapp_delivery"] = receipt
                         publication.metrics = metrics
+                        if delivery_status == "failed":
+                            publication.status = "FAILED"
+                            publication.last_error = str(delivery.get("errors") or "WhatsApp delivery failed")[:1000]
                         db.commit()
                         status_updates += 1
 
