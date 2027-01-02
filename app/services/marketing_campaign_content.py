@@ -25,7 +25,7 @@ from app.services.telegram_marketing_service import format_telegram_text
 
 
 APP_URL = "https://app.gansekou.com"
-MAX_ITEMS = 5
+MAX_ITEMS = 10
 
 _PRICE = re.compile(
     r"(\d(?:[\d \u00a0\u202f.,]*\d)?)\s*(?:F\s?CFA|FCFA|XAF|francs?\b|F\b)"
