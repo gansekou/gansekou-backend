@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     # Meta Page messaging: Facebook Messenger et Instagram lié à la Page.
     META_PAGE_ID: str = ""
     META_PAGE_ACCESS_TOKEN: str = ""
+    # Instagram professional account linked to META_PAGE_ID.
+    META_INSTAGRAM_ACCOUNT_ID: str = ""
     MARKETING_MESSENGER_ENABLED: bool = False
     MARKETING_INSTAGRAM_ENABLED: bool = False
     MARKETING_INSTAGRAM_DEFAULT_IMAGE_URL: str = ""
