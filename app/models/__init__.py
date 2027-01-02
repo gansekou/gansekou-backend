@@ -69,3 +69,8 @@ from app.models.marketing_campaign import (
     MarketingCampaign,
     MarketingChannel,
 )
+
+from app.models.marketing_channel import (
+    MarketingChannelLead,
+    MarketingChannelMessage,
+)
