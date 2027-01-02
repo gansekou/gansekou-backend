@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 from datetime import datetime, timedelta, timezone
 
 import httpx
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -113,11 +113,20 @@ class MultichannelPublisher:
                 raise PublicationValidationError(
                     "Instagram Feed exige une image publique accessible par Meta."
                 )
+            current_time = now_utc()
             recent_count = db.query(func.count(MarketingPublication.id)).filter(
                 MarketingPublication.channel == "INSTAGRAM",
-                MarketingPublication.status.in_(("PUBLISHED", "PUBLISHING", "SCHEDULED")),
-                MarketingPublication.scheduled_at >= now_utc() - timedelta(hours=24),
-                MarketingPublication.scheduled_at <= now_utc() + timedelta(hours=24),
+                or_(
+                    and_(
+                        MarketingPublication.status == "PUBLISHED",
+                        MarketingPublication.published_at >= current_time - timedelta(hours=24),
+                    ),
+                    and_(
+                        MarketingPublication.status.in_(("PUBLISHING", "SCHEDULED")),
+                        MarketingPublication.scheduled_at >= current_time,
+                        MarketingPublication.scheduled_at <= current_time + timedelta(hours=24),
+                    ),
+                ),
             ).scalar() or 0
             if recent_count >= 100:
                 raise PublicationValidationError(
