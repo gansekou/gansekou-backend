@@ -148,7 +148,25 @@ class WhatsAppMarketingService:
             .first()
         )
         if existing:
-            return "duplicate"
+            if existing.delivery_status == "PROCESSED":
+                return "duplicate"
+            if existing.delivery_status == "IGNORED":
+                return "ignored"
+            # Reprise après interruption ou erreur de traitement précédente.
+            inbound = existing
+            lead = existing.lead
+            text, message_type = self._message_text(message)
+            if not isinstance(text, str) or not text.strip():
+                inbound.delivery_status = "IGNORED"
+                db.commit()
+                return "ignored"
+            try:
+                await self._answer_text_message(db, lead, inbound, text.strip())
+                return "processed"
+            except Exception:
+                db.rollback()
+                logger.exception("[GANSEKOU WHATSAPP] Retry processing failed")
+                return "ignored"
 
         text, message_type = self._message_text(message)
         lead = (
@@ -188,10 +206,17 @@ class WhatsAppMarketingService:
             return "duplicate"
 
         if not isinstance(text, str) or not text.strip():
+            inbound.delivery_status = "IGNORED"
+            db.commit()
             return "ignored"
 
-        await self._answer_text_message(db, lead, inbound, text.strip())
-        return "processed"
+        try:
+            await self._answer_text_message(db, lead, inbound, text.strip())
+            return "processed"
+        except Exception:
+            db.rollback()
+            logger.exception("[GANSEKOU WHATSAPP] Message processing failed")
+            return "ignored"
 
     async def _answer_text_message(
         self,
@@ -345,6 +370,7 @@ class WhatsAppMarketingService:
             "assistant_reply": reply,
             "assistant_sent": sent,
         }
+        inbound.delivery_status = "PROCESSED"
         db.add(MarketingChannelMessage(
             channel=self.CHANNEL,
             provider_message_id=provider_reply_id or f"local:{inbound.id}",
