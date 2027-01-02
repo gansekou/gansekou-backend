@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.marketing_publication import MarketingConsent, MarketingPublication
-from app.models.marketing_campaign import MarketingChannel
+from app.models.marketing_campaign import MarketingCampaign, MarketingChannel
 from app.services.telegram_marketing_service import TelegramSendError, telegram_marketing_service
 
 
