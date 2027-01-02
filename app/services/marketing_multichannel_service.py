@@ -103,7 +103,7 @@ class MultichannelPublisher:
                 raise PublicationValidationError("Page Meta non configurée.")
             if not item.media_url:
                 raise PublicationValidationError(
-                    "Instagram Feed exige une image ou vidéo publique accessible par Meta."
+                    "Instagram Feed exige une image publique accessible par Meta."
                 )
             page = await self._meta_request(
                 "GET", settings.META_PAGE_ID,
