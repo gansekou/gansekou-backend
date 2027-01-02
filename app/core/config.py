@@ -36,6 +36,17 @@ class Settings(BaseSettings):
 
     WHATSAPP_BUSINESS_NUMBER: str = "237640718108"
 
+    # ========================================================
+    # GANSEKOU AI MARKETING - WHATSAPP CLOUD API
+    # ========================================================
+
+    WHATSAPP_CLOUD_API_ACCESS_TOKEN: str = ""
+    WHATSAPP_CLOUD_API_PHONE_NUMBER_ID: str = ""
+    WHATSAPP_CLOUD_API_WABA_ID: str = ""
+    WHATSAPP_CLOUD_API_APP_SECRET: str = ""
+    WHATSAPP_WEBHOOK_VERIFY_TOKEN: str = ""
+    MARKETING_WHATSAPP_ENABLED: bool = False
+
     # PayPal Checkout
     PAYPAL_CLIENT_ID: str = ""
     PAYPAL_CLIENT_SECRET: str = ""
