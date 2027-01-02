@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy import func, select
 
 from app.api.routes.marketing import require_marketing_admin
 from app.core.config import settings
@@ -14,6 +15,7 @@ from app.models.marketing_publication import MarketingConsent, MarketingPublicat
 from app.models.user import User
 from app.schemas.marketing_publication import (
     MarketingConsentCreate, MarketingConsentOut, PublicationCreate, PublicationOut,
+    PublicationFanoutCreate,
 )
 
 
@@ -191,3 +193,146 @@ def list_marketing_consents(
     return query.order_by(
         MarketingConsent.captured_at.desc()
     ).limit(limit).all()
+
+
+
+@router.post(
+    "/campaigns/{campaign_id}/fanout",
+    response_model=list[PublicationOut],
+    status_code=201,
+    dependencies=[Depends(_admin)],
+)
+async def adapt_and_schedule_campaign(
+    campaign_id: UUID,
+    data: PublicationFanoutCreate,
+    db: Session = Depends(get_db),
+):
+    """Generate a distinct copy per enabled network and schedule each delivery."""
+    from app.services.marketing_channel_content import adapt_campaign_copy
+
+    if not settings.MARKETING_MULTICHANNEL_AUTOPUBLISH_ENABLED:
+        raise HTTPException(503, "Le moteur multicanal n'est pas activé.")
+    campaign = db.get(MarketingCampaign, campaign_id)
+    if campaign is None:
+        raise HTTPException(404, "Campagne introuvable.")
+    if not campaign.content or not campaign.content.strip():
+        raise HTTPException(409, "La campagne ne contient aucun texte source.")
+    if data.scheduled_at <= datetime.now(timezone.utc):
+        raise HTTPException(422, "La date de publication doit être future.")
+    if "INSTAGRAM" in data.channels and (
+        not data.media_url or not data.media_url.startswith("https://")
+    ):
+        raise HTTPException(422, "Instagram exige un média public accessible en HTTPS.")
+
+    channel_flags = {
+        "TELEGRAM": settings.MARKETING_TELEGRAM_ENABLED,
+        "FACEBOOK": settings.MARKETING_FACEBOOK_ENABLED,
+        "INSTAGRAM": settings.MARKETING_INSTAGRAM_ENABLED,
+        "WHATSAPP": settings.MARKETING_WHATSAPP_ENABLED,
+    }
+    created = []
+    skipped = []
+
+    for channel in dict.fromkeys(data.channels):
+        if not channel_flags[channel]:
+            skipped.append(f"{channel}: désactivé")
+            continue
+
+        if channel == "WHATSAPP":
+            if not settings.MARKETING_WHATSAPP_TEMPLATE_NAME or not settings.MARKETING_WHATSAPP_TEMPLATE_BODY_VARIABLE:
+                skipped.append("WHATSAPP: modèle approuvé avec variable {{1}} non configuré")
+                continue
+            latest = (
+                select(
+                    MarketingConsent.external_user_id.label("recipient"),
+                    MarketingConsent.status.label("status"),
+                    func.row_number().over(
+                        partition_by=MarketingConsent.external_user_id,
+                        order_by=(
+                            MarketingConsent.captured_at.desc(),
+                            MarketingConsent.id.desc(),
+                        ),
+                    ).label("row_number"),
+                )
+                .where(
+                    MarketingConsent.channel == "WHATSAPP",
+                    MarketingConsent.purpose == "MARKETING",
+                )
+                .subquery()
+            )
+            recipients = [
+                row[0] for row in db.execute(
+                    select(latest.c.recipient).where(
+                        latest.c.row_number == 1,
+                        latest.c.status == "GRANTED",
+                    )
+                ).all()
+            ]
+            if not recipients:
+                skipped.append("WHATSAPP: aucun consentement marketing actif")
+                continue
+            destination_values = recipients
+        elif channel == "TELEGRAM":
+            from app.models.marketing_campaign import MarketingChannel
+            telegram_destination = "@" + settings.MARKETING_TELEGRAM_CHANNEL.strip().lstrip("@").lower()
+            if db.get(MarketingChannel, telegram_destination) is None:
+                skipped.append("TELEGRAM: canal non vérifié")
+                continue
+            destination_values = [telegram_destination]
+        elif channel == "FACEBOOK":
+            if not settings.META_PAGE_ID or not settings.META_PAGE_ACCESS_TOKEN:
+                skipped.append("FACEBOOK: Page ou jeton Meta absent")
+                continue
+            destination_values = [settings.META_PAGE_ID]
+        else:
+            if not settings.META_PAGE_ID or not settings.META_PAGE_ACCESS_TOKEN:
+                skipped.append("INSTAGRAM: Page ou jeton Meta absent")
+                continue
+            destination_values = [settings.META_PAGE_ID]
+
+        try:
+            adapted = await adapt_campaign_copy(
+                campaign.content, channel, campaign.language,
+            )
+        except Exception as exc:
+            skipped.append(f"{channel}: adaptation impossible ({type(exc).__name__})")
+            continue
+
+        for destination in destination_values:
+            exists = db.query(MarketingPublication.id).filter_by(
+                campaign_id=campaign.id,
+                channel=channel,
+                destination=destination,
+            ).first()
+            if exists:
+                continue
+            publication = MarketingPublication(
+                campaign_id=campaign.id,
+                channel=channel,
+                destination=destination,
+                content=adapted,
+                media_url=data.media_url if channel == "INSTAGRAM" else None,
+                media_type=data.media_type if channel == "INSTAGRAM" else None,
+                scheduled_at=data.scheduled_at,
+                status="SCHEDULED",
+            )
+            db.add(publication)
+            created.append(publication)
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Conflit : une publication existe déjà.") from None
+
+    for item in created:
+        db.refresh(item)
+    # Expose les canaux ignorés dans les logs serveur ; les publications
+    # créées restent la réponse contractuelle de cet endpoint.
+    if skipped:
+        import logging
+        logging.getLogger("uvicorn.error").warning(
+            "[GANSEKOU MARKETING] Fanout partiel campagne=%s : %s",
+            campaign_id, "; ".join(skipped),
+        )
+    return created
