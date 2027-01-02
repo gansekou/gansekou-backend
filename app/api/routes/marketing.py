@@ -47,6 +47,10 @@ from app.services.telegram_marketing_service import (
     telegram_marketing_service,
 )
 
+from app.services.whatsapp_marketing_service import (
+    whatsapp_marketing_service,
+)
+
 from app.services.marketing_catalog_service import (
     marketing_catalog_service,
 )
@@ -128,6 +132,10 @@ def marketing_status(
         ),
 
         "whatsapp_enabled": settings.MARKETING_WHATSAPP_ENABLED,
+
+        "marketing_ai_configured": marketing_ai_service.is_configured(),
+
+        "whatsapp_service_configured": whatsapp_marketing_service.is_configured(),
     }
 
 
@@ -602,6 +610,7 @@ async def whatsapp_webhook_notification(
         default=None,
         alias="X-Hub-Signature-256",
     ),
+    db: Session = Depends(get_db),
 ):
     """
     Vérifie la signature SHA-256 de Meta puis accuse réception.
@@ -652,10 +661,37 @@ async def whatsapp_webhook_notification(
             detail="Format de notification WhatsApp invalide.",
         )
 
-    return {
-        "ok": True,
-        "received": True,
-    }
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=400,
+            detail="Format de notification WhatsApp invalide.",
+        )
+
+    if not settings.MARKETING_WHATSAPP_ENABLED:
+        return {
+            "ok": True,
+            "received": True,
+            "marketing_disabled": True,
+        }
+
+    try:
+        return await whatsapp_marketing_service.process_webhook_payload(
+            db=db,
+            payload=payload,
+        )
+    except Exception:
+        import logging
+        logging.getLogger("uvicorn.error").exception(
+            "[GANSEKOU WHATSAPP] Webhook processing failed"
+        )
+        # Meta doit recevoir un 200 après validation de la signature.
+        # Le message entrant a une clé provider permettant la déduplication
+        # si Meta renvoie l'événement après une erreur réseau.
+        return {
+            "ok": True,
+            "received": True,
+            "processing_error": True,
+        }
 
 
 # ============================================================
