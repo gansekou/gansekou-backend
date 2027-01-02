@@ -16,7 +16,7 @@ from app.models.marketing_publication import MarketingConsent, MarketingPublicat
 from app.models.user import User
 from app.schemas.marketing_publication import (
     MarketingConsentCreate, MarketingConsentOut, PublicationCreate, PublicationOut,
-    PublicationFanoutCreate,
+    PublicationFanoutCreate, PublicationRetry,
 )
 
 
@@ -353,3 +353,44 @@ async def adapt_and_schedule_campaign(
             campaign_id, "; ".join(skipped),
         )
     return created
+
+
+
+@router.post(
+    "/{publication_id}/retry",
+    response_model=PublicationOut,
+    dependencies=[Depends(_admin)],
+)
+def retry_publication(
+    publication_id: UUID,
+    data: PublicationRetry,
+    db: Session = Depends(get_db),
+):
+    publication = (
+        db.query(MarketingPublication)
+        .filter(MarketingPublication.id == publication_id)
+        .with_for_update()
+        .first()
+    )
+    if publication is None:
+        raise HTTPException(404, "Publication introuvable.")
+    if publication.status not in {"FAILED", "UNCERTAIN"}:
+        raise HTTPException(409, f"Relance impossible : statut {publication.status}.")
+    if publication.status == "UNCERTAIN" and not data.confirmed_not_published:
+        raise HTTPException(
+            409,
+            "Résultat incertain : vérifiez d'abord le réseau et confirmez "
+            "confirmed_not_published=true avant toute relance.",
+        )
+    if publication.attempt_count >= 5:
+        raise HTTPException(409, "Nombre maximal de tentatives atteint.")
+    scheduled_at = data.scheduled_at or datetime.now(timezone.utc)
+    if scheduled_at <= datetime.now(timezone.utc):
+        scheduled_at = datetime.now(timezone.utc)
+    publication.status = "SCHEDULED"
+    publication.scheduled_at = scheduled_at
+    publication.claimed_at = None
+    publication.last_error = None
+    db.commit()
+    db.refresh(publication)
+    return publication
