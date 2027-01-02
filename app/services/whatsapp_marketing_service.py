@@ -266,6 +266,60 @@ class WhatsAppMarketingService:
             "ignored": ignored,
         }
 
+    async def _handle_whatsapp_opt_out(
+        self,
+        db: Session,
+        lead: MarketingChannelLead,
+        inbound: MarketingChannelMessage,
+        sender: str,
+        provider_id: str,
+        text: str,
+    ) -> bool:
+        if text.strip().lower() not in {
+            "stop", "stop all", "unsubscribe", "cancel",
+            "arret", "arrêt", "désabonner", "desabonner",
+        }:
+            return False
+
+        db.add(MarketingConsent(
+            channel="WHATSAPP",
+            external_user_id=sender,
+            purpose="MARKETING",
+            status="REVOKED",
+            source="WHATSAPP_KEYWORD",
+            idempotency_key=f"whatsapp:{provider_id}:marketing-optout",
+            evidence={
+                "provider_message_id": provider_id,
+                "keyword": text.strip(),
+            },
+        ))
+        inbound.delivery_status = "PROCESSED"
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            inbound = (
+                db.query(MarketingChannelMessage)
+                .filter_by(channel="WHATSAPP", provider_message_id=provider_id)
+                .first()
+            )
+            if inbound is not None:
+                inbound.delivery_status = "PROCESSED"
+                db.commit()
+
+        try:
+            await self.send_text(
+                sender,
+                "Votre désinscription des messages marketing GANSEKOU est prise en compte. Vous ne recevrez plus nos campagnes WhatsApp.",
+                channel="WHATSAPP",
+            )
+        except Exception:
+            logger.exception(
+                "[GANSEKOU WHATSAPP] Opt-out confirmation failed for lead=%s",
+                lead.id,
+            )
+        return True
+
     async def _process_inbound(
         self,
         db: Session,
@@ -297,6 +351,10 @@ class WhatsAppMarketingService:
                 inbound.delivery_status = "IGNORED"
                 db.commit()
                 return "ignored"
+            if channel == "WHATSAPP" and await self._handle_whatsapp_opt_out(
+                db, lead, inbound, sender, provider_id, text.strip(),
+            ):
+                return "processed"
             try:
                 await self._answer_text_message(db, lead, inbound, text.strip())
                 return "processed"
@@ -351,42 +409,10 @@ class WhatsAppMarketingService:
             return "ignored"
 
 
-        if channel == "WHATSAPP" and isinstance(text, str):
-            keyword = text.strip().lower()
-            opt_out_keywords = {
-                "stop", "stop all", "unsubscribe", "cancel",
-                "arret", "arrêt", "désabonner", "desabonner",
-            }
-            if keyword in opt_out_keywords:
-                db.add(MarketingConsent(
-                    channel="WHATSAPP",
-                    external_user_id=sender,
-                    purpose="MARKETING",
-                    status="REVOKED",
-                    source="WHATSAPP_KEYWORD",
-                    idempotency_key=f"whatsapp:{provider_id}:marketing-optout",
-                    evidence={
-                        "provider_message_id": provider_id,
-                        "keyword": text.strip(),
-                    },
-                ))
-                inbound.delivery_status = "PROCESSED"
-                try:
-                    db.commit()
-                except IntegrityError:
-                    db.rollback()
-                try:
-                    await self.send_text(
-                        sender,
-                        "Votre désinscription des messages marketing GANSEKOU est prise en compte. Vous ne recevrez plus nos campagnes WhatsApp.",
-                        channel="WHATSAPP",
-                    )
-                except Exception:
-                    logger.exception(
-                        "[GANSEKOU WHATSAPP] Opt-out confirmation failed for lead=%s",
-                        lead.id,
-                    )
-                return "processed"
+        if channel == "WHATSAPP" and await self._handle_whatsapp_opt_out(
+            db, lead, inbound, sender, provider_id, text.strip(),
+        ):
+            return "processed"
 
         try:
             await self._answer_text_message(db, lead, inbound, text.strip())
