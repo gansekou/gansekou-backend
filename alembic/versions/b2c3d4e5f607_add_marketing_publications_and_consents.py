@@ -45,8 +45,8 @@ def upgrade():
             name="ck_marketing_publications_status",
         ),
         sa.UniqueConstraint(
-            "campaign_id", "channel",
-            name="uq_marketing_publications_campaign_channel",
+            "campaign_id", "channel", "destination",
+            name="uq_marketing_publications_campaign_channel_destination",
         ),
     )
     op.create_index(
