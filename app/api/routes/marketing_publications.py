@@ -178,7 +178,7 @@ def record_marketing_consent(
     """Store auditable evidence of an explicit WhatsApp marketing opt-in/out."""
     if not data.evidence:
         raise HTTPException(422, "La preuve du consentement est obligatoire.")
-    recipient = re.sub(r"\\D", "", data.external_user_id)
+    recipient = re.sub(r"\D", "", data.external_user_id)
     if not re.fullmatch(r"[1-9][0-9]{7,14}", recipient):
         raise HTTPException(422, "Le numéro WhatsApp doit être au format international E.164.")
     if data.idempotency_key:
