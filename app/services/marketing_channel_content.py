@@ -13,7 +13,7 @@ async def adapt_campaign_copy(source: str, channel: str, language: str) -> str:
     normalized = source.lower()
     if any(term in normalized for term in ("premium", "abonnement", "subscription")):
         cta_url = marketing_subscription_service.SUBSCRIPTION_URL
-    elif "livre" in normalized or "book" in normalized or "boutique" in normalized:
+    elif ("livre" in normalized or "book" in normalized or "boutique" in normalized) and settings.BOUTIQUE_URL:
         cta_url = settings.BOUTIQUE_URL
     else:
         cta_url = "https://app.gansekou.com"
@@ -51,7 +51,7 @@ async def adapt_campaign_copy(source: str, channel: str, language: str) -> str:
             )
         )
     for raw_url in re.findall(
-        r"(?:https?://|www\.|t\.me/)[^\s]+|[\w.-]+\\.(?:com|cm|shop|net|org)(?:/[^\s]*)?",
+        r"(?:https?://|www\.|t\.me/)[^\s]+|[\w.-]+\.(?:com|cm|shop|net|org)(?:/[^\s]*)?",
         result,
         flags=re.IGNORECASE,
     ):
