@@ -142,6 +142,18 @@ def publication_status(db: Session = Depends(get_db)):
     )
     return {
         "automatic_publication_enabled": settings.MARKETING_MULTICHANNEL_AUTOPUBLISH_ENABLED,
+        "daily_autopublish_enabled": settings.MARKETING_DAILY_AUTOPUBLISH_ENABLED,
+        "meta_page_configured": bool(settings.META_PAGE_ID and settings.META_PAGE_ACCESS_TOKEN),
+        "whatsapp_marketing_template_configured": bool(
+            settings.MARKETING_WHATSAPP_TEMPLATE_NAME
+            and settings.MARKETING_WHATSAPP_TEMPLATE_BODY_VARIABLE
+        ),
+        "instagram_media_requirement": "PUBLIC_HTTPS_JPEG",
+        "required_permissions": {
+            "FACEBOOK": ["pages_manage_posts", "pages_read_engagement", "pages_show_list"],
+            "INSTAGRAM": ["instagram_basic", "instagram_content_publish", "pages_read_engagement"],
+            "WHATSAPP": ["whatsapp_business_messaging"],
+        },
         "channels": {
             "TELEGRAM": settings.MARKETING_TELEGRAM_ENABLED,
             "FACEBOOK": settings.MARKETING_FACEBOOK_ENABLED,
